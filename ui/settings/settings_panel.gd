@@ -12,6 +12,10 @@ var _fps: OptionButton
 var _music: HSlider
 var _sfx: HSlider
 var _sens: HSlider
+## True while _refresh() writes control values from GameManager state —
+## programmatic sets fire value_changed/toggled, and without this guard
+## merely opening the panel re-applied + re-saved every setting.
+var _refreshing := false
 
 
 func _ready() -> void:
@@ -19,10 +23,17 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build()
 	_root.visible = false
+	# Quality can also change via the legacy pause menu while this panel
+	# exists — keep the render-scale slider in sync with the preset.
+	EventBus.graphics_preset_changed.connect(func(_p: String):
+		if _root.visible:
+			_sync_scale_ui())
 
 
 func is_phone_layout() -> bool:
-	return DisplayServer.is_touchscreen_available() or OS.has_feature("mobile") or get_viewport().get_visible_rect().size.x < 900.0
+	# GameManager.is_mobile_platform() is the single platform test (a touch
+	# Windows laptop is not a phone); narrow windows still get phone layout.
+	return GameManager.is_mobile_platform() or get_viewport().get_visible_rect().size.x < 900.0
 
 
 func _build() -> void:
@@ -69,7 +80,13 @@ func _build() -> void:
 		_quality.add_item(m)
 	_quality.custom_minimum_size = Vector2(220, row_h)
 	_quality.item_selected.connect(func(_i: int):
+		if _refreshing:
+			return
 		GameManager.set_quality_mode(_quality.get_item_text(_quality.selected))
+		# The preset owns render_scale (single source of truth in
+		# GameManager) — refresh the slider NOW instead of leaving the
+		# stale pre-change value on screen until the panel is reopened.
+		_sync_scale_ui()
 		AudioManager.play_ui("ui_click", -10.0))
 	vb.add_child(_row("Graphics Quality / গ্রাফিক্স", _quality))
 
@@ -77,6 +94,8 @@ func _build() -> void:
 	_shadows.text = "On"
 	_shadows.custom_minimum_size = Vector2(120, row_h)
 	_shadows.toggled.connect(func(on: bool):
+		if _refreshing:
+			return
 		GameManager.shadows_enabled = on
 		GameManager.apply_graphics_settings()
 		GameManager.save_settings())
@@ -89,9 +108,9 @@ func _build() -> void:
 	_scale_slider.custom_minimum_size = Vector2(220, row_h)
 	_scale_lbl = Label.new()
 	_scale_slider.value_changed.connect(func(v: float):
-		GameManager.render_scale = v
-		GameManager.apply_graphics_settings()
-		GameManager.save_settings()
+		if _refreshing:
+			return
+		GameManager.set_render_scale(v)
 		_scale_lbl.text = "%d%%" % int(round(v * 100.0)))
 	var scale_box := HBoxContainer.new()
 	scale_box.add_child(_scale_slider)
@@ -103,6 +122,8 @@ func _build() -> void:
 		_fps.add_item(f)
 	_fps.custom_minimum_size = Vector2(220, row_h)
 	_fps.item_selected.connect(func(i: int):
+		if _refreshing:
+			return
 		GameManager.fps_cap = [0, 60, 30][i]
 		GameManager.apply_all_settings()
 		GameManager.save_settings())
@@ -114,6 +135,8 @@ func _build() -> void:
 	_music.step = 0.05
 	_music.custom_minimum_size = Vector2(220, row_h)
 	_music.value_changed.connect(func(v: float):
+		if _refreshing:
+			return
 		GameManager.music_volume = v
 		GameManager.apply_audio_volumes()
 		GameManager.save_settings())
@@ -125,6 +148,8 @@ func _build() -> void:
 	_sfx.step = 0.05
 	_sfx.custom_minimum_size = Vector2(220, row_h)
 	_sfx.value_changed.connect(func(v: float):
+		if _refreshing:
+			return
 		GameManager.sfx_volume = v
 		GameManager.apply_audio_volumes()
 		GameManager.save_settings())
@@ -136,6 +161,8 @@ func _build() -> void:
 	_sens.step = 0.1
 	_sens.custom_minimum_size = Vector2(220, row_h)
 	_sens.value_changed.connect(func(v: float):
+		if _refreshing:
+			return
 		GameManager.mouse_sensitivity = 0.0022 * v
 		GameManager.save_settings())
 	vb.add_child(_row("Look Sensitivity", _sens))
@@ -171,7 +198,18 @@ func close_panel() -> void:
 	AudioManager.play_ui("ui_click", -10.0)
 
 
+## Writes the render-scale slider + label from GameManager state without
+## triggering the slider's value_changed handler (see _refreshing).
+func _sync_scale_ui() -> void:
+	var was := _refreshing
+	_refreshing = true
+	_scale_slider.value = GameManager.render_scale
+	_scale_lbl.text = "%d%%" % int(round(GameManager.render_scale * 100.0))
+	_refreshing = was
+
+
 func _refresh() -> void:
+	_refreshing = true
 	for i in range(_quality.item_count):
 		if _quality.get_item_text(i) == GameManager.quality_mode:
 			_quality.selected = i
@@ -182,3 +220,4 @@ func _refresh() -> void:
 	_music.value = GameManager.music_volume
 	_sfx.value = GameManager.sfx_volume
 	_sens.value = GameManager.mouse_sensitivity / 0.0022
+	_refreshing = false

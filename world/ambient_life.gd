@@ -17,6 +17,10 @@ var _tail: Node3D
 
 var _time := 0.0
 var _wait := 1.0
+# v1.0.2: _process is capped (~25Hz near, ~12Hz far) via an accumulator
+# staggered by instance id; sleep distance tightens on the Low preset.
+var _tick_accum: float = 0.0
+var _tick_seeded: bool = false
 var _target := Vector3.ZERO
 var _moving := false
 var _speed := 0.4
@@ -343,8 +347,25 @@ func _build_cat() -> void:
 
 func _process(delta: float) -> void:
 	var p := GameManager.player
-	if p and global_position.distance_squared_to(p.global_position) > 5625.0: # > 75m away
-		return
+	var low := GameManager.graphics_preset == "Low"
+	var sleep_sq := 3025.0 if low else 5625.0 # sleep > 55m on Low, > 75m otherwise
+	var far_sq := 900.0 if low else 1600.0 # far tier starts 30m on Low, 40m otherwise
+	var interval := 0.04 # ~25Hz near
+	if p:
+		var dist_sq := global_position.distance_squared_to(p.global_position)
+		if dist_sq > sleep_sq:
+			return
+		if dist_sq > far_sq:
+			interval = 0.083 # ~12Hz far
+	if interval > 0.0:
+		if not _tick_seeded:
+			_tick_seeded = true
+			_tick_accum = -float(get_instance_id() % 6) * (interval / 6.0)
+		_tick_accum += delta
+		if _tick_accum < interval:
+			return
+		delta = _tick_accum
+		_tick_accum = 0.0
 	_time += delta
 	match kind:
 		"cat":

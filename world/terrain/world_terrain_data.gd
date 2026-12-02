@@ -225,7 +225,10 @@ func get_region_at(x: float, z: float) -> Dictionary:
 	var p := Vector2(x, z)
 	if p.distance_to(Vector2(-100.0, -198.0)) < 75.0:
 		return {"name": "Warehouse & Container Depot", "subtitle": "Industrial Salvage Yard"}
-	if p.distance_to(Vector2(125.0, -25.0)) < 78.0:
+	# Market pad rect (stall grid centroid is (96, -34), stalls span x 68..124,
+	# z -52..-16): use the pad inflated ~8m instead of the old (125, -25) r=78
+	# circle, which named empty fields east/south of the stalls "Market Square".
+	if Rect2(42.0, -74.0, 103.0, 83.0).has_point(p):
 		return {"name": "Open-Air Market Square", "subtitle": "Abandoned Bazaar & Stalls"}
 	if p.distance_to(Vector2(0.0, -120.0)) < 110.0:
 		return {"name": "Valley Town", "subtitle": "Fountain Plaza & Township"}

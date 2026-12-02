@@ -285,7 +285,10 @@ func _build_title_menu() -> void:
 		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pb.pressed.connect(func():
 			AudioManager.play_ui("ui_click")
-			GameManager.set_graphics_preset(preset_name)
+			# B3 (v1.0.2): go through the canonical set_quality_mode() —
+			# calling set_graphics_preset() directly left quality_mode
+			# stale, so this menu and the Settings panel desynced.
+			GameManager.set_quality_mode(preset_name)
 		)
 		gfx_row.add_child(pb)
 		_title_preset_btns[preset_name] = pb
@@ -336,12 +339,32 @@ func _read_save_summary() -> Dictionary:
 	var f := FileAccess.open("user://nento_village_save.json", FileAccess.READ)
 	if not f:
 		return {}
-	var parsed = JSON.parse_string(f.get_as_text())
+	var raw_text := f.get_as_text()
 	f.close()
-	if not (parsed is Dictionary):
+	# F1 (v1.0.2): a corrupt/truncated save must degrade silently to {} —
+	# never log an ERROR and never crash the title screen.
+	# Do NOT use JSON.parse_string() here: in Godot 4.7 it ERR_PRINTs
+	# "Parse JSON failed" on bad input before returning null (verified
+	# headless). A JSON instance's parse() instead returns an Error code
+	# silently, so check that code first, then typeof() every level —
+	# a valid JSON value that is not a Dictionary (or whose nested
+	# "player" / "progress" values are not Dictionaries) is "no save".
+	if raw_text.strip_edges().is_empty():
 		return {}
-	var pdata: Dictionary = parsed.get("player", {})
-	var prog: Dictionary = pdata.get("progress", {})
+	var json := JSON.new()
+	if json.parse(raw_text) != OK:
+		return {}
+	var parsed: Variant = json.data
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return {}
+	var pdata: Dictionary = {}
+	var raw_player: Variant = parsed.get("player", {})
+	if typeof(raw_player) == TYPE_DICTIONARY:
+		pdata = raw_player
+	var prog: Dictionary = {}
+	var raw_prog: Variant = pdata.get("progress", {})
+	if typeof(raw_prog) == TYPE_DICTIONARY:
+		prog = raw_prog
 	return {
 		"day": int(parsed.get("day", 1)),
 		"level": int(prog.get("level", 1)),
@@ -1695,7 +1718,8 @@ func _build_pause_menu() -> void:
 		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pb.pressed.connect(func():
 			AudioManager.play_ui("ui_click")
-			GameManager.set_graphics_preset(preset_name)
+			# B3 (v1.0.2): canonical set_quality_mode() — see title menu.
+			GameManager.set_quality_mode(preset_name)
 		)
 		preset_row.add_child(pb)
 		_preset_btns[preset_name] = pb

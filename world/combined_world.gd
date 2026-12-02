@@ -18,6 +18,24 @@ var placed_records: Array[Dictionary] = []
 var _water_ray_helper: RayCast3D
 var _terrain_mat: ShaderMaterial
 
+# v1.0.2 quality state. _base_fog_density is the preset's fog floor:
+# TimeWeather varies fog AROUND this value instead of overwriting it.
+var _quality_preset: String = "Medium"
+var _base_fog_density: float = 0.00125
+var _light_cull_range: float = 0.0 # 0 = no distance culling (Medium/High)
+var _light_check_timer: float = 0.0
+var _light_rescan_timer: float = 0.0
+var _world_lights: Array[OmniLight3D] = []
+var _lights_dirty: bool = true
+
+
+func get_base_fog_density() -> float:
+	return _base_fog_density
+
+
+func get_quality_preset() -> String:
+	return _quality_preset
+
 
 var build_complete := false
 
@@ -43,9 +61,9 @@ func build_world_async(progress: Callable) -> void:
 	var wind_shader := load("res://shaders/wind_foliage.gdshader") as Shader
 	var terrain_mat := ShaderMaterial.new()
 	terrain_mat.shader = terrain_shader
-	terrain_mat.set_shader_parameter("grass_tex", load("res://assets/textures/grass.png"))
-	terrain_mat.set_shader_parameter("dirt_tex", load("res://assets/textures/dirt.png"))
-	terrain_mat.set_shader_parameter("asphalt_tex", load("res://assets/textures/asphalt.png"))
+	terrain_mat.set_shader_parameter("grass_tex", load("res://assets/textures/external/grass_ambientcg_1024.jpg"))
+	terrain_mat.set_shader_parameter("dirt_tex", load("res://assets/textures/external/dirt_ambientcg_1024.jpg"))
+	terrain_mat.set_shader_parameter("asphalt_tex", load("res://assets/textures/external/road_asphalt_polyhaven_1024.jpg"))
 	_terrain_mat = terrain_mat
 
 	if progress.is_valid():
@@ -88,10 +106,60 @@ func build_world_async(progress: Callable) -> void:
 		progress.call(1.0, "প্রস্তুত! / Ready!")
 
 
+## Throttled interior/world light re-evaluation (v1.0.2): the Low <28m
+## light rule must follow the player, not just apply once at preset time.
+func _process(delta: float) -> void:
+	if _light_cull_range <= 0.0 and not _lights_dirty:
+		return
+	_light_check_timer -= delta
+	_light_rescan_timer -= delta
+	if _light_check_timer > 0.0:
+		return
+	_light_check_timer = 0.35
+	if _light_rescan_timer <= 0.0:
+		_light_rescan_timer = 4.0
+		_collect_world_lights()
+	_update_light_visibility()
+
+
+## Every OmniLight3D owned by the world itself — not just the
+## "interior_lights" group (house fire/lamp): porch, stall, gazebo,
+## street and town lamps included. The player's own torch/flashlight
+## subtree is skipped so carried lights are never culled.
+func _collect_world_lights() -> void:
+	_world_lights.clear()
+	var stack: Array[Node] = [self]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n == player:
+			continue
+		if n is OmniLight3D:
+			_world_lights.append(n)
+		for c in n.get_children():
+			stack.append(c)
+
+
+func _update_light_visibility() -> void:
+	if not player:
+		return
+	var range_sq := _light_cull_range * _light_cull_range
+	var ppos := player.global_position
+	for light_node in _world_lights:
+		if not is_instance_valid(light_node):
+			continue
+		if _light_cull_range <= 0.0:
+			light_node.visible = true
+		else:
+			light_node.visible = light_node.global_position.distance_squared_to(ppos) < range_sq
+	_lights_dirty = false
+
+
 func apply_quality_preset(preset: String) -> void:
+	_quality_preset = preset
+	_lights_dirty = true
 	var env := world_env.environment if world_env else null
 	var mobile := is_mobile_renderer()
-	var foliage_mult := 0.8
+	var foliage_end := 400.0
 	# SSAO/SSIL do not exist in the Mobile renderer (engine warns + ignores
 	# them) — only enable on Forward+ (PC High). Mobile gets fake AO baked
 	# into the terrain/foliage shaders instead.
@@ -102,18 +170,23 @@ func apply_quality_preset(preset: String) -> void:
 		"Low":
 			RenderingServer.directional_shadow_atlas_set_size(1024, false)
 			if sun_light:
-				sun_light.shadow_enabled = true
+				# v1.0.2: sun shadows fully OFF on Low (biggest single GPU
+				# win on low-end phones); atlas kept at 1024 for other casters.
+				sun_light.shadow_enabled = false
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 				sun_light.directional_shadow_max_distance = 70.0
 				sun_light.shadow_normal_bias = 1.2
+			_base_fog_density = 0.0019
+			_light_cull_range = 28.0
 			if env:
 				env.ssao_enabled = false
 				env.ssil_enabled = false
 				env.glow_enabled = false
-				env.fog_density = 0.0019
+				env.fog_density = _base_fog_density
+				env.set_meta("base_fog_density", _base_fog_density)
 			if rain_particles:
 				rain_particles.amount = 350
-			foliage_mult = 0.52
+			foliage_end = 200.0
 		"Medium":
 			RenderingServer.directional_shadow_atlas_set_size(2048, true)
 			if sun_light:
@@ -121,16 +194,19 @@ func apply_quality_preset(preset: String) -> void:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 				sun_light.directional_shadow_max_distance = 130.0
 				sun_light.shadow_normal_bias = 0.9
+			_base_fog_density = 0.00125
+			_light_cull_range = 0.0
 			if env:
 				env.ssao_enabled = use_ss
 				env.ssao_radius = 1.3
 				env.ssil_enabled = false
 				env.glow_enabled = true
 				env.glow_intensity = 0.28
-				env.fog_density = 0.00125
+				env.fog_density = _base_fog_density
+				env.set_meta("base_fog_density", _base_fog_density)
 			if rain_particles:
 				rain_particles.amount = 850
-			foliage_mult = 0.80
+			foliage_end = 400.0
 		_: # High
 			RenderingServer.directional_shadow_atlas_set_size(4096, true)
 			if sun_light:
@@ -138,24 +214,35 @@ func apply_quality_preset(preset: String) -> void:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 				sun_light.directional_shadow_max_distance = 250.0
 				sun_light.shadow_normal_bias = 0.6
+			_base_fog_density = 0.00095
+			_light_cull_range = 0.0
 			if env:
 				env.ssao_enabled = use_ss
 				env.ssao_radius = 1.6
 				env.ssil_enabled = use_ss
 				env.glow_enabled = true
 				env.glow_intensity = 0.35
-				env.fog_density = 0.00095
+				env.fog_density = _base_fog_density
+				env.set_meta("base_fog_density", _base_fog_density)
 			if rain_particles:
 				rain_particles.amount = 1400
-			foliage_mult = 1.0
+			foliage_end = 560.0
 
 	for node in get_tree().get_nodes_in_group("foliage_lod"):
 		if node is GeometryInstance3D:
-			node.visibility_range_end = 560.0 * foliage_mult
+			# Preserve per-type base ranges set by the builder (grass 160,
+			# branches 320, crowns 520): scale them by the tier factor
+			# instead of flattening every node to one uniform range.
+			if not node.has_meta("foliage_base_end"):
+				node.set_meta("foliage_base_end", node.visibility_range_end)
+			var base_end: float = float(node.get_meta("foliage_base_end"))
+			if base_end <= 0.0:
+				base_end = 560.0
+			node.visibility_range_end = base_end * (foliage_end / 560.0)
 			node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	for light_node in get_tree().get_nodes_in_group("interior_lights"):
-		if light_node is OmniLight3D:
-			light_node.visible = (preset != "Low") or (player and light_node.global_position.distance_to(player.global_position) < 28.0)
+	# Immediate pass; _process keeps re-evaluating as the player moves.
+	_collect_world_lights()
+	_update_light_visibility()
 
 
 func _setup_environment() -> void:
@@ -180,7 +267,7 @@ func _setup_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.07
+	env.tonemap_exposure = 1.03
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.72
 	env.ssao_enabled = false
@@ -193,12 +280,13 @@ func _setup_environment() -> void:
 	env.fog_sun_scatter = 0.12
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_density = 0.00082
+	env.set_meta("base_fog_density", 0.00082)
 	env.fog_sky_affect = 0.22
 	env.fog_light_color = Color(0.72, 0.79, 0.82)
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
 	env.adjustment_contrast = 1.05
-	env.adjustment_saturation = 1.18
+	env.adjustment_saturation = 1.04
 
 	world_env = WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"

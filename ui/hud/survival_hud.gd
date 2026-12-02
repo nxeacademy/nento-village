@@ -6,6 +6,7 @@ const UiKit := preload("res://ui/common/ui_kit.gd")
 const ItemIcon := preload("res://ui/common/item_icon.gd")
 const Minimap := preload("res://ui/hud/minimap.gd")
 const Portrait := preload("res://ui/common/portrait.gd")
+const TouchControls := preload("res://ui/touch/touch_controls.gd")
 
 const GOLD := Color(0.96, 0.78, 0.38)
 const GOLD_SOFT := Color(0.86, 0.70, 0.42)
@@ -60,6 +61,22 @@ var _fps_label: Label
 var _sleep_curtain: ColorRect
 var _sleep_label: Label
 
+# --- v1.0.2 phone layout (every use gated on _mobile; PC layout untouched) ---
+var _mobile: bool = false
+var _player_card: PanelContainer
+var _portrait_frame: PanelContainer
+var _rep_chip: PanelContainer
+var _location_pill: PanelContainer
+var _map_card: PanelContainer
+var _quest_card: PanelContainer
+var _quest_bar: PanelContainer
+var _quest_bar_label: Label
+var _quest_expanded: bool = false
+var _vitals_card: PanelContainer
+var _vitals_header: HBoxContainer
+var _vitals_status_rule: ColorRect
+var _quest_distance: String = ""
+
 
 func _ready() -> void:
 	layer = 5
@@ -107,6 +124,7 @@ func _bar(fill: Color, bg: Color = Color(0.10, 0.13, 0.14, 0.95)) -> ProgressBar
 
 
 func _build_ui() -> void:
+	_mobile = GameManager.is_mobile_platform() or TouchControls.should_enable()
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -127,6 +145,35 @@ func _build_ui() -> void:
 	_build_region_banner()
 	_build_notifications()
 	_build_reticle()
+	if _mobile:
+		get_viewport().size_changed.connect(_clamp_panels_to_viewport)
+		call_deferred("_clamp_panels_to_viewport")
+
+
+## Phone-only (7): keep every HUD panel inside the visible rect (854×480 fix).
+## Edge anchors already track the viewport; this clamps any panel whose rect
+## would still spill past the right/bottom edge after a resize.
+func _clamp_panels_to_viewport() -> void:
+	if not _mobile or not _root:
+		return
+	var vp := get_viewport().get_visible_rect().size
+	for c: Control in [_player_card, _map_card, _quest_card, _quest_bar, _vitals_card, _location_pill]:
+		if c == null:
+			continue
+		var r: Rect2 = c.get_global_rect()
+		var dx := 0.0
+		var dy := 0.0
+		if r.end.x > vp.x:
+			dx = vp.x - r.end.x
+		if r.position.x + dx < 0.0:
+			dx = -r.position.x
+		if r.end.y > vp.y:
+			dy = vp.y - r.end.y
+		if dx != 0.0 or dy != 0.0:
+			c.offset_left += dx
+			c.offset_right += dx
+			c.offset_top += dy
+			c.offset_bottom += dy
 
 
 func _build_character_card() -> void:
@@ -136,6 +183,7 @@ func _build_character_card() -> void:
 	card.offset_top = 16
 	card.offset_right = 388
 	card.offset_bottom = 154
+	_player_card = card
 	_root.add_child(card)
 
 	var hb := HBoxContainer.new()
@@ -143,6 +191,7 @@ func _build_character_card() -> void:
 	card.add_child(hb)
 
 	var portrait_frame := PanelContainer.new()
+	_portrait_frame = portrait_frame
 	portrait_frame.custom_minimum_size = Vector2(86, 104)
 	portrait_frame.add_theme_stylebox_override("panel", UiKit.style(Color(0.03, 0.04, 0.045, 0.9), Color(0.55, 0.45, 0.28, 0.6), 7, 2))
 	hb.add_child(portrait_frame)
@@ -219,6 +268,7 @@ func _build_character_card() -> void:
 	coin_hb.add_child(_coins_label)
 
 	var rep_chip := PanelContainer.new()
+	_rep_chip = rep_chip
 	rep_chip.add_theme_stylebox_override("panel", UiKit.style(Color(0.07, 0.11, 0.13, 0.9), Color(UiKit.BLUE.r, UiKit.BLUE.g, UiKit.BLUE.b, 0.28), 5, 5))
 	footer.add_child(rep_chip)
 	var rep_hb := HBoxContainer.new()
@@ -229,6 +279,16 @@ func _build_character_card() -> void:
 	_rep_label = UiKit.label("0 REP", 10, UiKit.BLUE, true)
 	rep_hb.add_child(_rep_label)
 
+	if _mobile:
+		# Phone player card: 252×84, portrait 52×64, no subtitle, no REP chip.
+		card.offset_right = 18 + 252
+		card.offset_bottom = 16 + 84
+		card.add_theme_stylebox_override("panel", UiKit.style(PANEL_BG_DEEP, Color(GOLD.r, GOLD.g, GOLD.b, 0.42), 11, 6))
+		portrait_frame.custom_minimum_size = Vector2(52, 64)
+		_portrait.custom_minimum_size = Vector2(48, 60)
+		_title_label.visible = false
+		rep_chip.visible = false
+
 
 func _build_top_center() -> void:
 	_compass = _CompassStrip.new()
@@ -237,9 +297,14 @@ func _build_top_center() -> void:
 	_compass.offset_right = 282
 	_compass.offset_top = 12
 	_compass.offset_bottom = 44
+	if _mobile:
+		# Phone compass: 400 wide (clock is drawn inside its right end).
+		_compass.offset_left = -200
+		_compass.offset_right = 200
 	_root.add_child(_compass)
 
 	var pill := _panel(PANEL_BG, Color(GOLD.r, GOLD.g, GOLD.b, 0.30), 12, 12)
+	_location_pill = pill
 	pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	pill.offset_left = -284
 	pill.offset_right = 284
@@ -278,6 +343,11 @@ func _build_top_center() -> void:
 	_weather_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right_vb.add_child(_weather_label)
 
+	if _mobile:
+		# Phone: location pill hidden entirely; clock moves into the compass.
+		pill.visible = false
+		_compass.clock_text = _clock_label.text
+
 
 func _build_minimap_and_quest() -> void:
 	var map_card := _panel(PANEL_BG, Color(GOLD.r, GOLD.g, GOLD.b, 0.34), 11, 8)
@@ -286,6 +356,12 @@ func _build_minimap_and_quest() -> void:
 	map_card.offset_right = -16
 	map_card.offset_top = 16
 	map_card.offset_bottom = 268
+	_map_card = map_card
+	if _mobile:
+		# Phone minimap card: 180 wide, top-right below the pause button (y 78).
+		map_card.offset_left = -196
+		map_card.offset_top = 78
+		map_card.offset_bottom = 78 + 202
 	_root.add_child(map_card)
 
 	var map_vb := VBoxContainer.new()
@@ -308,12 +384,19 @@ func _build_minimap_and_quest() -> void:
 	minimap.custom_minimum_size = Vector2(210, 210)
 	map_vb.add_child(minimap)
 
+	if _mobile:
+		# Phone: no "M" keycap, no "MAP" text; map viewport 156×156.
+		key.visible = false
+		open_hint.visible = false
+		minimap.custom_minimum_size = Vector2(156, 156)
+
 	var quest_card := _panel(PANEL_BG_DEEP, Color(0.55, 0.48, 0.32, 0.38), 11, 12)
 	quest_card.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	quest_card.offset_left = -330
 	quest_card.offset_right = -16
 	quest_card.offset_top = 278
 	quest_card.offset_bottom = 464
+	_quest_card = quest_card
 	_root.add_child(quest_card)
 
 	var qvb := VBoxContainer.new()
@@ -348,6 +431,55 @@ func _build_minimap_and_quest() -> void:
 	_quest_reward = UiKit.label("Reward · 130 XP  ·  75 coins  ·  +2 REP", 9, UiKit.MUTED)
 	qvb.add_child(_quest_reward)
 
+	if _mobile:
+		# Phone: quest collapses to a 360×44 one-liner bar; tap toggles the
+		# full card as an overlay below the bar. Route line drops the [M] hint.
+		_quest_route.text = "◆ No route set — open the map"
+		quest_card.visible = false
+		quest_card.offset_top = 326
+		quest_card.offset_bottom = 326 + 186
+		_build_quest_bar()
+
+
+## Phone only: collapsed quest one-liner (◆ Quest · Target · 280m, ellipsis).
+func _build_quest_bar() -> void:
+	_quest_bar = _panel(PANEL_BG_DEEP, Color(0.55, 0.48, 0.32, 0.38), 11, 10)
+	_quest_bar.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_quest_bar.offset_left = -376
+	_quest_bar.offset_right = -16
+	_quest_bar.offset_top = 278
+	_quest_bar.offset_bottom = 278 + 44
+	_quest_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	_quest_bar.gui_input.connect(_on_quest_bar_input)
+	_root.add_child(_quest_bar)
+
+	_quest_bar_label = UiKit.label("◆ Quest", 11, UiKit.PARCHMENT, true)
+	_quest_bar_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_quest_bar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_quest_bar.add_child(_quest_bar_label)
+
+
+func _on_quest_bar_input(event: InputEvent) -> void:
+	var tapped := false
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		tapped = true
+	elif event is InputEventScreenTouch and event.pressed:
+		tapped = true
+	if tapped:
+		_quest_expanded = not _quest_expanded
+		_quest_card.visible = _quest_expanded
+		AudioManager.play_ui("ui_click", -10.0)
+
+
+func _refresh_quest_bar() -> void:
+	if not _mobile or not _quest_bar_label:
+		return
+	var title := _quest_title.text if _quest_title else "Quest"
+	if _quest_distance != "":
+		_quest_bar_label.text = "◆ %s · %s" % [title, _quest_distance]
+	else:
+		_quest_bar_label.text = "◆ %s" % title
+
 
 func _build_vitals() -> void:
 	var card := _panel(PANEL_BG, Color(0.35, 0.42, 0.38, 0.45), 11, 11)
@@ -356,6 +488,7 @@ func _build_vitals() -> void:
 	card.offset_right = 328
 	card.offset_top = -176
 	card.offset_bottom = -18
+	_vitals_card = card
 	_root.add_child(card)
 
 	var vb := VBoxContainer.new()
@@ -363,6 +496,7 @@ func _build_vitals() -> void:
 	card.add_child(vb)
 
 	var header := HBoxContainer.new()
+	_vitals_header = header
 	vb.add_child(header)
 	var title := UiKit.label("SURVIVAL VITALS", 10, UiKit.MUTED, true)
 	header.add_child(title)
@@ -395,6 +529,7 @@ func _build_vitals() -> void:
 		_vitals_values[spec[0]] = value
 
 	var status_rule := ColorRect.new()
+	_vitals_status_rule = status_rule
 	status_rule.color = Color(0.40, 0.45, 0.42, 0.28)
 	status_rule.custom_minimum_size = Vector2(0, 1)
 	vb.add_child(status_rule)
@@ -402,6 +537,20 @@ func _build_vitals() -> void:
 	_status_label = UiKit.label("Status · Steady", 10, Color(0.70, 0.84, 0.74))
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(_status_label)
+
+	if _mobile:
+		# Phone vitals: compact 248×84 beside the joystick, 4 bars only —
+		# header, numeric values and Status line hidden.
+		card.offset_left = 224
+		card.offset_right = 472
+		card.offset_top = -102
+		card.offset_bottom = -18
+		card.add_theme_stylebox_override("panel", UiKit.style(PANEL_BG, Color(0.35, 0.42, 0.38, 0.45), 11, 6))
+		header.visible = false
+		status_rule.visible = false
+		_status_label.visible = false
+		for k in _vitals_values.keys():
+			(_vitals_values[k] as Label).visible = false
 
 
 func _build_hotbar() -> void:
@@ -421,7 +570,7 @@ func _build_hotbar() -> void:
 
 	for i in range(8):
 		var slot := PanelContainer.new()
-		slot.custom_minimum_size = Vector2(58, 58)
+		slot.custom_minimum_size = Vector2(48, 48) if _mobile else Vector2(58, 58)
 		slot.add_theme_stylebox_override("panel", UiKit.style(Color(0.055, 0.07, 0.075, 0.9), Color(0.32, 0.36, 0.36, 0.6), 7, 2))
 		row.add_child(slot)
 
@@ -430,7 +579,7 @@ func _build_hotbar() -> void:
 		slot.add_child(box)
 
 		var icon := ItemIcon.new()
-		icon.setup("", 34)
+		icon.setup("", 28 if _mobile else 34)
 		icon.set_anchors_preset(Control.PRESET_CENTER)
 		icon.offset_left = -17
 		icon.offset_right = 17
@@ -439,6 +588,7 @@ func _build_hotbar() -> void:
 		box.add_child(icon)
 
 		var key_lbl := UiKit.label(str(i + 1), 9, Color(0.70, 0.74, 0.72), true)
+		key_lbl.visible = not _mobile  # phone: no PC number badges
 		key_lbl.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		key_lbl.offset_left = 5
 		key_lbl.offset_top = 2
@@ -454,6 +604,7 @@ func _build_hotbar() -> void:
 		box.add_child(count_lbl)
 
 		var name_lbl := UiKit.label("", 7, UiKit.MUTED)
+		name_lbl.visible = not _mobile  # phone: no name micro-labels
 		name_lbl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 		name_lbl.offset_left = 3
 		name_lbl.offset_right = -3
@@ -465,12 +616,14 @@ func _build_hotbar() -> void:
 
 		_hotbar_slots.append({"panel": slot, "icon": icon, "count": count_lbl, "name": name_lbl})
 
-	var hint := UiKit.label(
-		"[M] Map   ·   [J] Journal   ·   [TAB] Pack & Craft   ·   [B] Build   ·   [V] Camera   ·   [F] Light",
-		9, Color(0.76, 0.80, 0.80, 0.82)
-	)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	wrap.add_child(hint)
+	if not _mobile:
+		# PC-only key-hint line — never shown on touch.
+		var hint := UiKit.label(
+			"[M] Map   ·   [J] Journal   ·   [TAB] Pack & Craft   ·   [B] Build   ·   [V] Camera   ·   [F] Light",
+			9, Color(0.76, 0.80, 0.80, 0.82)
+		)
+		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		wrap.add_child(hint)
 
 
 func _build_prompt() -> void:
@@ -523,6 +676,11 @@ func _build_notifications() -> void:
 	_notif_box.offset_right = -16
 	_notif_box.offset_top = 474
 	_notif_box.offset_bottom = 820
+	if _mobile:
+		# Phone: notifications start below the quest bar (y 348), width 260.
+		_notif_box.offset_left = -276
+		_notif_box.offset_top = 348
+		_notif_box.offset_bottom = 348 + 200
 	_notif_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_notif_box.add_theme_constant_override("separation", 5)
 	_root.add_child(_notif_box)
@@ -677,6 +835,8 @@ func _on_vitals_changed(v: Dictionary) -> void:
 
 func _on_time_changed(_hour: float, day: int) -> void:
 	_clock_label.text = "Day %d · %s" % [day, TimeWeather.get_formatted_time()]
+	if _mobile and _compass:
+		_compass.clock_text = _clock_label.text
 	_weather_label.text = "%s · %d°C" % [TimeWeather.current_weather, int(round(TimeWeather.ambient_temp_c))]
 	_day_label.text = "DAY %d" % day
 
@@ -708,6 +868,7 @@ func _on_quest_updated(_qid: String, title: String, objective: String, completed
 	_quest_obj.text = objective
 	_quest_reward.visible = not completed
 	_quest_reward.text = "Reward · 130 XP  ·  75 coins  ·  +2 REP"
+	_refresh_quest_bar()
 	_update_route_line()
 
 
@@ -724,18 +885,27 @@ func _update_route_line() -> void:
 	var pos: Vector3 = GameManager.player.global_position
 	var parts: Array[String] = []
 
+	_quest_distance = ""
 	if GameManager.waypoint != Vector3.INF:
 		var d := Vector2(GameManager.waypoint.x - pos.x, GameManager.waypoint.z - pos.z).length()
 		var label := GameManager.waypoint_label if GameManager.waypoint_label != "" else "Map marker"
 		parts.append("◆ %s · %s" % [label, _distance_text(d)])
+		_quest_distance = _distance_text(d)
 	else:
 		var q := Cartography.get_quest_poi()
 		if not q.is_empty():
 			var qpos: Vector3 = q["pos"]
 			var d2 := Vector2(qpos.x - pos.x, qpos.z - pos.z).length()
 			parts.append("◇ Objective · %s" % _distance_text(d2))
+			_quest_distance = _distance_text(d2)
 
-	_quest_route.text = "     ".join(parts) if not parts.is_empty() else "◆ Open the map [M] to set a route"
+	if not parts.is_empty():
+		_quest_route.text = "     ".join(parts)
+	elif _mobile:
+		_quest_route.text = "◆ Open the map to set a route"
+	else:
+		_quest_route.text = "◆ Open the map [M] to set a route"
+	_refresh_quest_bar()
 
 
 func _distance_text(d: float) -> String:
@@ -759,7 +929,7 @@ func _refresh_hotbar() -> void:
 		var id: String = str(slot["id"])
 		var cnt := int(slot["count"])
 		var entry: Dictionary = _hotbar_slots[i]
-		(entry["icon"] as ItemIcon).setup(id, 34)
+		(entry["icon"] as ItemIcon).setup(id, 28 if _mobile else 34)
 		(entry["count"] as Label).text = ("×%d" % cnt) if cnt > 1 else ""
 		(entry["name"] as Label).text = ItemDatabase.get_item_name(id) if id != "" else ""
 		(entry["panel"] as Control).tooltip_text = (ItemDatabase.get_item_name(id) if id != "" else "Empty slot") + "  ·  press %d" % (i + 1)
@@ -794,12 +964,12 @@ func _on_notification(msg: String, kind: String) -> void:
 	var lbl := UiKit.label(msg, 10, col.lerp(UiKit.TEXT, 0.35))
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lbl.custom_minimum_size = Vector2(260, 0)
+	lbl.custom_minimum_size = Vector2(200, 0) if _mobile else Vector2(260, 0)
 	hb.add_child(lbl)
 
 	_notif_box.add_child(pc)
 	_notif_box.move_child(pc, 0)
-	while _notif_box.get_child_count() > 5:
+	while _notif_box.get_child_count() > (3 if _mobile else 5):
 		# FIX (v1.0 audit): remove_child BEFORE queue_free — queue_free is deferred,
 		# so counting children inside this loop never decreased and the game froze
 		# in an infinite loop on the 6th rapid notification.
@@ -829,6 +999,7 @@ func _format_number(v: int) -> String:
 
 class _CompassStrip extends Control:
 	var yaw: float = 0.0
+	var clock_text: String = ""  # phone only: clock drawn inside the right end
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -859,6 +1030,12 @@ class _CompassStrip extends Control:
 				var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
 				var tc := Color(0.98, 0.90, 0.70, 0.95) if deg % 90 == 0 else Color(0.78, 0.80, 0.76, 0.9)
 				draw_string(font, Vector2(x - tw * 0.5, h - 18), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, tc)
+
+		if clock_text != "":
+			var cw := font.get_string_size(clock_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+			# Mask the tick labels underneath so the clock stays legible.
+			draw_rect(Rect2(w - cw - 11.0, 1, cw + 10.0, 14), Color(0.03, 0.045, 0.05, 0.92))
+			draw_string(font, Vector2(w - cw - 6.0, 12), clock_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.90, 0.92, 0.90, 0.95))
 
 		# Center marker.
 		draw_colored_polygon(PackedVector2Array([

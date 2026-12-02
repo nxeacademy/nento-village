@@ -172,3 +172,42 @@ voice greetings, market food (burger etc.) + stall keepers, rain fixes
 - Deeper tree variety pass (banana/jackfruit shapes) + LOD check on device.
 - Real-device FPS profiling on a mid-range phone; tune Auto preset.
 - v1.1 multiplayer per plan above (private hosted, max 20).
+
+## v1.0.2 (2026-12-02) — shipped changes (team build: 5 design + 5 bug-find + 10 implementers)
+- PURPLE TERRAIN (Android GPU): terrain shader simplified (fbm loop removed,
+  3 texture calls, tints <=1.0), mipmaps enabled on all terrain textures,
+  free CC0 textures wired (ambientCG grass/dirt, Poly Haven asphalt),
+  VRAM-compressed with ETC2+ASTC variants, saturation 1.18->1.04.
+  NOTE: purple was device-only; close-out needs Boss's phone capture.
+- Grass tufts rebuilt (green gradient, bent normals, no white/black spikes),
+  per-cell MultiMesh + tier cluster budgets (Low 2500 / Med 5000 / High 8000).
+  Instances: 48,942 (all tiers, v1.0.1) -> Low 18,914 / Med 31,458 / High 46,065.
+- Trees: Kenney Nature Kit GLBs (instanced forest + village shade trees),
+  multi-lobe procedural fallback; palms no longer BoxMesh planks.
+- Market: zone fixed to the actual pad (was 78m circle offset 30m — banner
+  fired on empty fields), 15 themed stalls with Kenney shells + always-on
+  themed colour canopies, shaped goods, centre well, food court, single-mesh
+  pad (was 792 overlapping tiles); houses 7-16 added to map; yard kits on
+  all houses.
+- Water: natural blue-green (near-white pixels 54% -> 0% at pond), depth
+  texture removed (Mobile risk), foam only at shoreline.
+- Mobile touch: 2x2 grid of 92px buttons (RUN/JUMP/USE/E), zoom pill
+  (24px clear of JUMP), PACK relocated (72px clear), pause visible,
+  joystick 180px uncovered, build-mode Rotate/Cancel buttons, resize-safe
+  anchored layout, zero overlaps (rect-verified).
+- Mobile HUD diet: minimap 180 wide, quest one-liner (tap expands),
+  player card 252x84, location pill hidden, hotbar 48px, no PC key hints,
+  vitals slim beside joystick. PC HUD unchanged.
+- Optimization: Low = sun shadows OFF + render scale 0.70 + foliage 200m
+  + AI tick throttling (NPC/wildlife/ambient, distance-tiered) + light
+  culling as player moves (56 lights); fog preset dead-code fixed;
+  screenshots/tools excluded from exports (~7.8MB saved).
+- Settings bugs: shadows OFF now survives restart (B1), quality<->render
+  scale single source of truth, legacy menu desync fixed, corrupt-save
+  JSON error silenced, touch prompts no longer cite PC keys.
+- Free assets: 1.78MB CC0 (Kenney Nature/Fantasy Town/Foliage Sprites,
+  ambientCG, Poly Haven) — assets/THIRD_PARTY_CREDITS.md. Quaternius
+  download was itch-gated; Kenney covers it.
+- Still pending (honest): role NPC voice lines + animal sounds (was the
+  lowest-priority workstream, cut), farm persistence, on-device FPS and
+  purple close-out — Boss retest on phone is the final gate.

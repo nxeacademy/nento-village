@@ -31,6 +31,10 @@ const GREETINGS := [
 
 var _patrol_target: Vector3
 var _wait_timer: float = 2.0
+# v1.0.2 AI throttling: far NPCs tick on an accumulator instead of every
+# physics frame; staggered by instance id so they don't all tick together.
+var _tick_accum: float = 0.0
+var _tick_seeded: bool = false
 var _rng := RandomNumberGenerator.new()
 var _name_label: Label3D
 var _role_label: Label3D
@@ -136,12 +140,26 @@ func _maybe_greet(delta: float, player: Node) -> void:
 
 func _physics_process(delta: float) -> void:
 	var player := GameManager.player
+	if player:
+		var dist_sq := global_position.distance_squared_to(player.global_position)
+		if dist_sq > 9025.0: # > 95m away: sleep (nameplates hidden once)
+			if _name_label.visible:
+				_name_label.visible = false
+				_role_label.visible = false
+				_marker_label.visible = false
+			return
+		if dist_sq > 625.0: # 25m+: tick ~12Hz (25–60m) / ~10Hz (60–95m)
+			var interval := 0.083 if dist_sq <= 3600.0 else 0.1
+			if not _tick_seeded:
+				_tick_seeded = true
+				# Stagger by instance id so far NPCs don't all tick together.
+				_tick_accum = -float(get_instance_id() % 6) * (interval / 6.0)
+			_tick_accum += delta
+			if _tick_accum < interval:
+				return
+			delta = _tick_accum
+			_tick_accum = 0.0
 	_maybe_greet(delta, player)
-	if player and global_position.distance_squared_to(player.global_position) > 9025.0: # > 95m away
-		_name_label.visible = false
-		_role_label.visible = false
-		_marker_label.visible = false
-		return
 	var awake := TimeWeather.current_hour >= 6.0 and TimeWeather.current_hour < 21.0
 	var h_speed := 0.0
 	if patrol_radius > 0.5 and awake and GameManager.state == GameManager.GameState.PLAYING:

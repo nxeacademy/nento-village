@@ -23,6 +23,10 @@ var _patrol_target: Vector3
 var _respawn_timer: float = 0.0
 var _rng := RandomNumberGenerator.new()
 var _groan_cd: float = 0.0
+# v1.0.2 AI throttling: patrolling threats far from the player tick on an
+# accumulator (~12Hz at 25–60m, ~10Hz at 60–95m); chasing is always full rate.
+var _tick_accum: float = 0.0
+var _tick_seeded: bool = false
 
 
 static func create_threat(t_type: int, pos: Vector3, seed_val: int) -> CharacterBody3D:
@@ -123,6 +127,30 @@ func _build_boar_mesh() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if is_dead or GameManager.state != GameManager.GameState.PLAYING:
+		_tick_threat(delta)
+		return
+	var player := GameManager.player
+	if player:
+		var dist_sq := global_position.distance_squared_to(player.global_position)
+		if dist_sq > 9025.0: # > 95m sleep optimization (as before)
+			return
+		# Potential chase (inside aggro range) always ticks at full rate.
+		var in_aggro := dist_sq < aggro_range * aggro_range
+		if not in_aggro and dist_sq > 625.0: # patrolling, 25m+
+			var interval := 0.083 if dist_sq <= 3600.0 else 0.1
+			if not _tick_seeded:
+				_tick_seeded = true
+				_tick_accum = -float(get_instance_id() % 6) * (interval / 6.0)
+			_tick_accum += delta
+			if _tick_accum < interval:
+				return
+			delta = _tick_accum
+			_tick_accum = 0.0
+	_tick_threat(delta)
+
+
+func _tick_threat(delta: float) -> void:
 	if is_dead:
 		_respawn_timer -= delta
 		if _respawn_timer <= 0.0:

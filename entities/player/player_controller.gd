@@ -372,12 +372,46 @@ func _update_region_banner() -> void:
 			GameManager.advance_quest(3)
 
 
+## P5 (v1.0.2): on touch platforms prompts must not cite PC keys — the
+## player has USE / E / on-screen action buttons, not a keyboard/mouse.
+## Rewrites PC-key tokens in any prompt flowing through this controller
+## (including prompts supplied by interactables via get_prompt() /
+## get_sub_prompt(), which this controller emits) to touch wording.
+## On PC the text is returned unchanged. "[E]" is kept on touch: the
+## HUD has a real E button there.
+func _touchify_prompt(text: String) -> String:
+	if not GameManager.is_mobile_platform():
+		return text
+	var t := text
+	t = t.replace("Press [LMB]", "Tap USE")
+	t = t.replace("[LMB]", "USE")
+	t = t.replace("[R] Rotate", "Rotate button")
+	t = t.replace("[B] Cancel", "Cancel button")
+	t = t.replace("[R]", "Rotate button")
+	t = t.replace("[B]", "BUILD button")
+	t = t.replace("[M]", "MAP button")
+	t = t.replace("[W/S]", "Pedal buttons")
+	t = t.replace("[A/D]", "Steer buttons")
+	t = t.replace("[Space]", "Bell button")
+	t = t.replace("[Shift]", "RUN button")
+	t = t.replace("[F]", "Headlamp button")
+	t = t.replace("W/S Pedal", "Pedal buttons")
+	t = t.replace("A/D Steer", "Steer buttons")
+	t = t.replace("Space Bell", "Bell button")
+	t = t.replace("F Headlamp", "Headlamp button")
+	return t
+
+
 func _update_interaction_ray() -> void:
 	_current_interactable = null
 	if build_mode:
 		var bp: Dictionary = ItemDatabase.buildables.get(active_build_id, {})
+		# P5: touch build prompt names the on-screen buttons, not PC keys.
+		var build_prompt := "[LMB] Place %s  |  [R] Rotate  |  [B] Cancel" % bp.get("name", "Structure")
+		if GameManager.is_mobile_platform():
+			build_prompt = "USE Place %s  ·  Rotate button  ·  Cancel button" % bp.get("name", "Structure")
 		EventBus.interaction_prompt_changed.emit(
-			"[LMB] Place %s  |  [R] Rotate  |  [B] Cancel" % bp.get("name", "Structure"),
+			build_prompt,
 			_format_cost(bp.get("cost", {})),
 			true
 		)
@@ -396,7 +430,7 @@ func _update_interaction_ray() -> void:
 				var prompt: String = target.get_prompt(self)
 				var sub: String = target.get_sub_prompt(self) if target.has_method("get_sub_prompt") else ""
 				if prompt != "":
-					EventBus.interaction_prompt_changed.emit(prompt, sub, true)
+					EventBus.interaction_prompt_changed.emit(_touchify_prompt(prompt), _touchify_prompt(sub), true)
 					return
 
 	# Proximity fallback (v1.0.1 fix): the camera ray alone made E unusable —
@@ -409,7 +443,7 @@ func _update_interaction_ray() -> void:
 		if nprompt != "":
 			_current_interactable = near
 			var nsub: String = near.get_sub_prompt(self) if near.has_method("get_sub_prompt") else ""
-			EventBus.interaction_prompt_changed.emit(nprompt, nsub, true)
+			EventBus.interaction_prompt_changed.emit(_touchify_prompt(nprompt), _touchify_prompt(nsub), true)
 			return
 
 	# Water edge direct prompt when looking at river/pond
@@ -419,7 +453,7 @@ func _update_interaction_ray() -> void:
 		if water_hit != null and (water_hit as Vector3).distance_to(global_position) <= 5.6:
 			var has_rod := inventory.get_count("fishing_rod") > 0
 			var sub_txt := "Press [LMB] with Fishing Rod to Catch Fish" if has_rod else "Boil over Campfire before drinking"
-			EventBus.interaction_prompt_changed.emit("[E] Collect Untreated Water", sub_txt, true)
+			EventBus.interaction_prompt_changed.emit(_touchify_prompt("[E] Collect Untreated Water"), _touchify_prompt(sub_txt), true)
 			return
 
 	EventBus.interaction_prompt_changed.emit("", "", false)
@@ -663,7 +697,7 @@ func mount_cycle(cycle: CharacterBody3D) -> void:
 	rig.set_equipped_tool("")
 	yaw = cycle.rotation.y
 	AudioManager.play_sfx("bell_ring", cycle.global_position, -6.0)
-	EventBus.notification_pushed.emit("Riding %s · [W/S] Pedal · [A/D] Steer · [Space] Bell · [E] Dismount" % cycle.cycle_name, "info")
+	EventBus.notification_pushed.emit(_touchify_prompt("Riding %s · [W/S] Pedal · [A/D] Steer · [Space] Bell · [E] Dismount" % cycle.cycle_name), "info")
 
 
 func dismount_cycle() -> void:
@@ -712,8 +746,8 @@ func _process_cycling(delta: float) -> void:
 	_update_region_banner()
 	var kmh := int(round(absf(current_cycle.forward_speed) * 3.6))
 	EventBus.interaction_prompt_changed.emit(
-		"[E] Dismount %s  ·  %d km/h" % [current_cycle.cycle_name, kmh],
-		"[W/S] Pedal/Brake  ·  [A/D] Steer  ·  [Shift] Sprint  ·  [Space] Bell  ·  [F] Headlamp",
+		_touchify_prompt("[E] Dismount %s  ·  %d km/h" % [current_cycle.cycle_name, kmh]),
+		_touchify_prompt("[W/S] Pedal/Brake  ·  [A/D] Steer  ·  [Shift] Sprint  ·  [Space] Bell  ·  [F] Headlamp"),
 		true
 	)
 

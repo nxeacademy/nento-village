@@ -145,6 +145,18 @@ func _advance_weather() -> void:
 		EventBus.notification_pushed.emit("Weather shifting: %s" % current_weather, "weather")
 
 
+## The quality preset's base fog density: prefer the combined world's
+## accessor, fall back to the metadata apply_quality_preset stamps on the
+## Environment, then to the pre-v1.0.2 clear-day floor.
+func _base_fog_density() -> float:
+	var world = GameManager.world_root
+	if world and world.has_method("get_base_fog_density"):
+		return float(world.get_base_fog_density())
+	if _world_env and _world_env.environment and _world_env.environment.has_meta("base_fog_density"):
+		return float(_world_env.environment.get_meta("base_fog_density"))
+	return 0.00085
+
+
 func _update_temperature() -> void:
 	# Warmest around 14:00 (31C), coolest around 04:00 (17C), drops further in rain
 	var diurnal := sin(((current_hour - 8.0) / 24.0) * TAU)
@@ -177,7 +189,12 @@ func _apply_atmosphere(_delta: float) -> void:
 		var fog_col := Color(0.08, 0.11, 0.17).lerp(Color(0.68, 0.76, 0.82), day_amt)
 		fog_col = fog_col.lerp(Color(0.38, 0.43, 0.48), rain_intensity * 0.65)
 		env.fog_light_color = fog_col
-		env.fog_density = lerpf(0.00085, 0.0038, rain_intensity) + (1.0 - day_amt) * 0.0006 # lighter: village stays crisp, fog only far/rain
+		# v1.0.2 fog fix: weather varies AROUND the quality preset's base
+		# density instead of overwriting it every frame (which made the
+		# preset fog values dead code). Rain adds up to +0.00295 and night
+		# +0.0006 on top of the base, exactly as the old curve did above
+		# its 0.00085 clear-day floor.
+		env.fog_density = _base_fog_density() + rain_intensity * 0.00295 + (1.0 - day_amt) * 0.0006
 		env.ambient_light_energy = lerpf(0.26, 0.72, day_amt) * (1.0 - rain_intensity * 0.35)
 
 	if _sky_material:

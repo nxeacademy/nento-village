@@ -150,7 +150,7 @@ func _build_ui() -> void:
 	_error_box.add_child(retry)
 
 	var version := Label.new()
-	version.text = "v1.0.1"
+	version.text = "v1.0.2"
 	version.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	version.offset_left = -70
 	version.offset_top = -36

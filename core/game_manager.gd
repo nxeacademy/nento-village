@@ -28,6 +28,17 @@ var sfx_volume: float = 1.0 # 0..1 -> "SFX" bus
 ## behind the lobby's Multiplayer button — it is a locked Coming Soon tile.
 const MULTIPLAYER_TARGET_DATETIME := {"year": 2026, "month": 12, "day": 10, "hour": 18, "minute": 0, "second": 0}
 
+## Emitted after persisted graphics settings have been (re-)applied to a
+## fully built world — see on_world_ready() / the B1 fix below.
+signal world_settings_reapplied
+
+## B1 watcher state: the world instance whose build we have already
+## re-applied persisted settings to (guards against re-applying every frame).
+var _settings_applied_world: Object = null
+## True while set_quality_mode() drives set_graphics_preset(), so the preset
+## setter does not overwrite an explicit "Auto" quality_mode (B3 sync guard).
+var _in_set_quality_mode := false
+
 var quest_stage: int = 0
 var waypoint: Vector3 = Vector3.INF
 var waypoint_label: String = ""
@@ -70,6 +81,36 @@ func _ready() -> void:
 	_ensure_input_map()
 	load_settings()
 	apply_graphics_settings()
+
+
+## B1 (v1.0.2) — persisted settings must survive the world build.
+## load_settings() runs while world_root == null, and the world's own
+## build-finished call `apply_quality_preset(graphics_preset)` forces
+## sun shadows ON in every branch, silently undoing a saved Shadows OFF.
+## Watch for the built world and re-apply the persisted settings once per
+## world instance; on_world_ready() below is the explicit-call equivalent.
+func _process(_delta: float) -> void:
+	if world_root == null:
+		_settings_applied_world = null
+		return
+	if _settings_applied_world == world_root:
+		return
+	if world_root.get("build_complete") == true:
+		_settings_applied_world = world_root
+		apply_graphics_settings()
+		world_settings_reapplied.emit()
+
+
+## Explicit re-apply hook for the world-build flow (B1). Main should call
+## this once its build_world_async() finishes (right after it sets
+## world_ready = true in scenes/main.gd):
+##     GameManager.on_world_ready()
+## Safe to call any time; the _process watcher above covers the flow even
+## if that call site is missing, this just makes it deterministic.
+func on_world_ready() -> void:
+	_settings_applied_world = world_root
+	apply_all_settings()
+	world_settings_reapplied.emit()
 
 
 func _ensure_input_map() -> void:
@@ -216,24 +257,53 @@ func _emit_current_quest() -> void:
 	EventBus.quest_updated.emit(q["id"], q["title"], q["objective"], quest_stage >= quests.size() - 1)
 
 
+## SINGLE SOURCE OF TRUTH for render scale (v1.0.2, findings_phone P13):
+## render_scale is DERIVED from graphics_preset via this table — nowhere
+## else may invent a value for it. A saved cfg can therefore never restore
+## a mismatched pair such as Low + 100% scale (see load_settings()).
+static func preset_render_scale(preset: String) -> float:
+	match preset:
+		"Low":
+			return 0.70
+		"High":
+			return 1.0
+		_:
+			return 0.85
+
+
+static func preset_use_fsr(preset: String) -> bool:
+	return preset != "High"
+
+
+## The graphics-preset API BOTH settings UIs must go through.
+## The unified panel calls set_quality_mode(); the legacy menus call this
+## directly — so an explicit preset pick also syncs quality_mode (B3),
+## otherwise load_settings() would resurrect the stale quality_mode on
+## the next launch and silently revert the user's choice.
 func set_graphics_preset(preset: String, save_cfg: bool = true) -> void:
 	if not (preset in ["Low", "Medium", "High"]):
 		preset = "Medium"
 	graphics_preset = preset
-	match preset:
-		"Low":
-			render_scale = 0.70
-			use_fsr = true
-		"Medium":
-			render_scale = 0.85
-			use_fsr = true
-		"High":
-			render_scale = 1.0
-			use_fsr = false
+	if not _in_set_quality_mode:
+		quality_mode = preset
+	render_scale = preset_render_scale(preset)
+	use_fsr = preset_use_fsr(preset)
 	apply_graphics_settings()
 	if save_cfg:
 		save_settings()
 	EventBus.graphics_preset_changed.emit(graphics_preset)
+
+
+## In-session render-scale override (Settings slider). Applies immediately,
+## but render_scale stays preset-derived across restarts: load_settings()
+## re-derives it from the preset, so a Low + 100% mismatch is never the
+## persisted/restored state. To keep a scale permanently, pick the quality
+## preset that owns it.
+func set_render_scale(value: float, save_cfg: bool = true) -> void:
+	render_scale = clampf(value, 0.55, 1.0)
+	apply_graphics_settings()
+	if save_cfg:
+		save_settings()
 
 
 func multiplayer_target_unix() -> int:
@@ -256,11 +326,21 @@ func resolve_quality_preset() -> String:
 	return "Low" if is_mobile_platform() else "Medium"
 
 
+## THE quality API both settings UIs should call (unified panel already
+## does; legacy menus currently call set_graphics_preset(), which now
+## syncs quality_mode — see its B3 note). Keeps quality_mode,
+## graphics_preset and the derived render_scale consistent in one place.
 func set_quality_mode(mode: String, save_cfg: bool = true) -> void:
 	if not (mode in ["Auto", "Low", "Medium", "High"]):
 		mode = "Auto"
 	quality_mode = mode
+	_in_set_quality_mode = true
 	set_graphics_preset(resolve_quality_preset(), save_cfg)
+	_in_set_quality_mode = false
+	# set_graphics_preset() saved with quality_mode already set, but re-save
+	# defensively so the cfg always carries this exact mode.
+	if save_cfg:
+		save_settings()
 
 
 func apply_audio_volumes() -> void:
@@ -295,7 +375,20 @@ func save_settings() -> void:
 
 
 func is_mobile_platform() -> bool:
-	return OS.has_feature("android") or OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
+	if OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("mobile"):
+		return true
+	if not DisplayServer.is_touchscreen_available():
+		return false
+	# Touch alone is NOT a phone: Windows touch laptops reported as mobile
+	# before (Auto -> Low + phone layout). Require a small screen too:
+	# physical diagonal (via DPI) when available, else a small pixel size.
+	var px := DisplayServer.screen_get_size()
+	if px.x <= 0 or px.y <= 0:
+		return false
+	var dpi := DisplayServer.screen_get_dpi()
+	if dpi > 0:
+		return Vector2(px).length() / float(dpi) <= 10.0
+	return mini(px.x, px.y) <= 800
 
 
 func load_settings() -> void:
@@ -313,8 +406,13 @@ func load_settings() -> void:
 	graphics_preset = str(cfg.get_value("graphics", "preset", "Low" if is_mobile_platform() else "Medium"))
 	if quality_mode != "Auto":
 		graphics_preset = quality_mode
-	render_scale = float(cfg.get_value("graphics", "render_scale", 0.85))
-	use_fsr = bool(cfg.get_value("graphics", "use_fsr", true))
+	if not (graphics_preset in ["Low", "Medium", "High"]):
+		graphics_preset = "Medium"
+	# Render scale / FSR are derived from the preset (single source of
+	# truth) — a stale saved render_scale must never resurrect a mismatch
+	# such as Low + 100% after a restart (P13).
+	render_scale = preset_render_scale(graphics_preset)
+	use_fsr = preset_use_fsr(graphics_preset)
 	vsync_enabled = bool(cfg.get_value("graphics", "vsync", true))
 	show_fps = bool(cfg.get_value("graphics", "show_fps", false))
 	mouse_sensitivity = float(cfg.get_value("controls", "mouse_sensitivity", 0.0022))
@@ -326,17 +424,50 @@ func apply_graphics_settings() -> void:
 	var vp := get_viewport()
 	if vp:
 		vp.scaling_3d_scale = clampf(render_scale, 0.55, 1.0)
-		# FSR2 exists only in Forward+; on the Mobile renderer it warns and is
-		# ignored. Mobile uses bilinear scaling (cheap, reliable on phones).
-		var mobile_renderer := RenderingServer.get_current_rendering_method() == "mobile"
-		if mobile_renderer:
-			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		# FSR2 exists ONLY in Forward+ — request it only there. On the Mobile
+		# renderer (phones) and on Compatibility/headless fallbacks it warns
+		# ("FSR2 3D scaling is only available when using the Forward+
+		# renderer") and is ignored; those paths use bilinear scaling.
+		var forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
+		if forward_plus and use_fsr and render_scale < 0.99:
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
 		else:
-			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if (use_fsr and render_scale < 0.99) else Viewport.SCALING_3D_MODE_BILINEAR
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		vp.msaa_3d = Viewport.MSAA_2X if graphics_preset == "High" else Viewport.MSAA_DISABLED
 	if world_root and world_root.has_method("apply_quality_preset"):
 		world_root.apply_quality_preset(graphics_preset)
-	if world_root and world_root.get("sun_light") != null:
-		(world_root.get("sun_light") as DirectionalLight3D).shadow_enabled = shadows_enabled
+	# Shadows AFTER the world preset on purpose: apply_quality_preset()
+	# forces sun shadows on in every branch (that ordering was bug B1).
+	_apply_shadow_setting()
 	if player and player.has_method("apply_quality_preset"):
 		player.apply_quality_preset(graphics_preset)
+
+
+## Applies the persisted Shadows toggle to every shadow-casting light the
+## setting owns (B2): the sun, any light in the "shadow_casting_lights"
+## group, lit campfires (group "lit_fire"), and the player's flashlight /
+## torch rig lights. Lights that never cast shadows by design (interior
+## lamps etc.) are untouched — enabling them here would change the look
+## and tank phone performance.
+func _apply_shadow_setting() -> void:
+	if world_root and world_root.get("sun_light") != null:
+		# Low preset forces sun shadows off for performance (combined_world
+		# apply_quality_preset); the user toggle must not silently undo that.
+		var sun_on: bool = shadows_enabled and graphics_preset != "Low"
+		(world_root.get("sun_light") as DirectionalLight3D).shadow_enabled = sun_on
+	if not is_inside_tree():
+		return # group lookups need a tree; sun (above) is the pre-tree case
+	for node in get_tree().get_nodes_in_group("shadow_casting_lights"):
+		if node is Light3D:
+			(node as Light3D).shadow_enabled = shadows_enabled
+	for fire in get_tree().get_nodes_in_group("lit_fire"):
+		for child in fire.get_children():
+			if child is Light3D:
+				(child as Light3D).shadow_enabled = shadows_enabled
+	if player:
+		var rig = player.get("rig")
+		if rig:
+			for prop in ["flashlight_spot", "torch_light"]:
+				var light = rig.get(prop)
+				if light is Light3D:
+					(light as Light3D).shadow_enabled = shadows_enabled

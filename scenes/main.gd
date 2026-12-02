@@ -88,6 +88,7 @@ func build_world_async(progress: Callable) -> void:
 		touch.name = "TouchControls"
 		add_child(touch)
 	world_ready = true
+	GameManager.on_world_ready()
 
 
 func _process(delta: float) -> void:

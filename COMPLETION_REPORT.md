@@ -69,3 +69,22 @@ no 4.8 stable exists — closest stable used, `config/features` updated to
 - NX Cloud Storage upload was skipped: no working NX tooling/credentials
   were available in the workspace; GitHub Release (the required
   destination) carries both binaries.
+
+---
+
+## v1.0.1 addendum (2026-12-02)
+Release: https://github.com/nxeacademy/nento-village/releases/tag/v1.0.1
+Assets: NentoVillage.apk 68,080,134 B (signed, v2 scheme verified, versionCode 2 / 1.0.1, minSdk 24) + NentoVillage.exe 123,400,648 B.
+Root causes fixed: synchronous world build blocking phone launch (now async + boot splash + loading screen); E-interact dead after first cycle ride (stale raycast exception + no proximity fallback); giant logo overlay (TextureRect EXPAND_KEEP_SIZE forcing 1024 px — now EXPAND_IGNORE_SIZE); rain never stopping (memoryless weather re-roll — now bounded spells + dry lockout); rain indoors (shelter raycast hides particles + muffles audio); green spikes (cone crowns + unclamped wind sway — trees rebuilt, sway clamped); floating wooden bridge (36 m deck over 56 m crossing — completed to 52 m + ramps + piers); concrete bridge ramp lip (flush-aligned); grass on roads (splat-masked scatter); terrain chunk seams (uniform 24-seg chunks).
+Verification: validation A+B 0 failures; interact_repro 3/3; v101_regression 13/13; v101_stage3 17/17 (weather, shelter, both bridges walked end-to-end, burger purchase E2E, zombie chase/kill/loot). Visual proof in screenshots/: ui_loading (lobby), ui_lobby_desktop, ui_settings_desktop, ui_settings_phone, after_village (in-game, NO logo overlay), after_market, after_bridge, after_house_trees, after_spawn_field, after_pond.
+Ship-gate notes: exported .gdc string tables are compressed, so in-binary text markers are not greppable; gate evidence = export timestamps after final source edits, new assets present in APK (voice oggs, logo ctex, textures), badging version 1.0.1/code 2, signature verified. Screenshots/ folder PNGs were also exported into the APK (minor bloat; exclude in v1.0.2). No physical phone test available on this VM — Boss to retest on device.
+
+---
+
+## v1.0.2 addendum (2026-12-02)
+Release: https://github.com/nxeacademy/nento-village/releases/tag/v1.0.2
+Assets: NentoVillage.apk 63,371,752 B (signed, v2 verified, versionCode 3 / 1.0.2, minSdk 24) + NentoVillage.exe 118,684,296 B. APK is ~4.7 MB SMALLER than v1.0.1 despite new assets (screenshots/tools excluded from exports; verified 0 screenshot entries in APK; ETC2 texture variants verified inside).
+Team: 20 agents — 5 design-watch, 5 bug-find, 10 implementers by file ownership, coordinator integration.
+Fixes: purple terrain (terrain shader simplified — fbm loop removed, 3 texture calls, tints <=1.0; mipmaps on; CC0 ambientCG/Poly Haven textures VRAM-compressed; saturation 1.18->1.04); grass spikes (gradient+normals rebuild, per-cell MultiMesh, tier budgets); lollipop trees (Kenney Nature GLBs + multi-lobe fallback); market zone geometry (78m offset circle -> pad rect) + 15 themed stalls + colour canopies + single-mesh pad; water white-sheet (near-white 54%->0%); mobile touch (92px 2x2 grid, zoom pill, zero overlaps rect-verified); mobile HUD diet (PC untouched); Low tier real (shadows off, scale 0.70, instances Low 18,914 / Med 31,458 / High 46,065 vs 48,942 all-tier before); AI throttling; settings B1/B3 fixes; corrupt-save JSON silenced.
+Gates: interact 3/3, v101_regression failures=0, stage3 fail=0, validation A failures=0 (full suites re-run post-integration), import 0 errors, captures v102final_* visually inspected by coordinator.
+Limits: captures are llvmpipe/Compatibility — distant Kenney tree tint reads pale teal there; purple terrain was device-only and is closed by construction (mipmap/spec defects removed) but final proof = Boss's phone capture. No physical phone test on this VM. Cut from v1.0.2 (tracked in PLAN.md): role NPC voice lines, animal sounds (lowest-priority workstream J went to free assets instead).
