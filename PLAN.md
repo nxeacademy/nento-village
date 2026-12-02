@@ -127,16 +127,27 @@ Per the project owner's direction (2026-12-02): v1.0 ships stable
 single-player. Multiplayer is a separate, later release — no untested
 netcode ships.
 
-- **Tech:** Godot's built-in high-level multiplayer (ENet) only. No public
-  servers. **Private, player-hosted servers only** — host creates a server,
-  friends join by IP/code.
-- **Cap:** max **20 players per server, hard cap**. Server owner can set a
-  custom server name/branding.
+- **Tech (final decision, 2026-12-02):** Godot's **built-in** multiplayer
+  support only — high-level MultiplayerAPI over ENet. No third-party
+  netcode or game backend.
+- **NO public servers** — the public-server idea (30 players, VPS-hosted)
+  was evaluated and **cancelled** by the project owner. **Private,
+  player-hosted servers only**: a player hosts from inside their own game
+  (listen server) or runs the dedicated-server build themselves; friends
+  join by IP / invite code.
+- **Cap:** max **20 players per server, hard cap**. The server owner sets
+  a custom server name / branding.
 - **World:** expand the world from 1600 m to **4000 m** total for
-  multiplayer; Minecraft-style **chunk-based rendering** — only nearby
-  chunks render, with **fog** beyond the render distance.
+  multiplayer; Minecraft-style **chunk-based rendering** — only chunks
+  within render distance are fully rendered, with **fog** (কুয়াশা)
+  beyond the render distance so far areas fade instead of popping in.
+- **Hosting cost: zero by design.** With no public servers, no VPS is
+  needed at all — public-server hosting options (Linux VPS, Oracle Cloud
+  Always Free, Render) were evaluated and are no longer part of the plan
+  (Render additionally cannot serve UDP/ENet traffic at all). Firebase is
+  **optional support only** (accounts, server list, cloud saves) if a
+  future feature needs it — it is not required by the core plan and
+  cannot host the game server itself.
 - **Scope to build then:** player replication (blocky rigs already share
-  one API), shared building placement, host-authoritative survival state,
-  chat, server browser by code/IP. (Firebase/Render were evaluated as
-  server hosts and set aside: neither can host a UDP Godot game server;
-  player-hosting keeps it zero-budget.)
+  one API), shared building placement, host-authoritative survival state
+  (time/weather, NPCs, wildlife, farming growth), chat, join by IP/code.
