@@ -30,4 +30,5 @@ signal journal_toggled(open: bool)
 signal npc_schedule_changed(npc_id: String, activity: String)
 signal map_open_requested
 signal graphics_preset_changed(preset_name: String)
+signal settings_requested
 signal sleep_fade_requested(duration: float, message: String)

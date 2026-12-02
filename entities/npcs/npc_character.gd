@@ -17,6 +17,18 @@ const ERRAND_BY_NPC := {
 var rig: Node3D
 var home_pos: Vector3
 var patrol_radius: float = 0.0
+var _voice_player: AudioStreamPlayer3D
+var _greet_cooldown: float = 8.0
+
+const GREETINGS := [
+	["আসসালামু আলাইকুম ভাই, কি অবস্থা, কিছু খাবেন?", "res://assets/audio/voices/greet_1.ogg"],
+	["আসসালামু আলাইকুম! গ্রামে স্বাগতম।", "res://assets/audio/voices/greet_2.ogg"],
+	["ভাই, আজকের আবহাওয়া খুব সুন্দর, তাই না?", "res://assets/audio/voices/greet_3.ogg"],
+	["কিছু লাগলে বলবেন ভাই, আমি আছি।", "res://assets/audio/voices/greet_4.ogg"],
+	["চা খেয়ে যান ভাই, গরম গরম চা আছে।", "res://assets/audio/voices/greet_5.ogg"],
+	["আল্লাহ হাফেজ ভাই, আবার আসবেন।", "res://assets/audio/voices/greet_6.ogg"],
+]
+
 var _patrol_target: Vector3
 var _wait_timer: float = 2.0
 var _rng := RandomNumberGenerator.new()
@@ -35,6 +47,7 @@ static func create_npc(id: String, p_name: String, title: String, pos: Vector3, 
 	npc.home_pos = pos
 	npc.patrol_radius = radius
 	npc._rng.seed = hash(id)
+	npc.add_to_group("interactables")
 
 	var col := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -50,6 +63,12 @@ static func create_npc(id: String, p_name: String, title: String, pos: Vector3, 
 	npc.add_child(npc.rig)
 	npc._setup_nameplate()
 	npc._patrol_target = pos
+	# Bengali voice greetings (v1.0.1): real TTS clips in assets/audio/voices/
+	npc._voice_player = AudioStreamPlayer3D.new()
+	npc._voice_player.max_distance = 18.0
+	npc._voice_player.unit_size = 2.5
+	npc.add_child(npc._voice_player)
+	npc._greet_cooldown = 6.0 + float(abs(hash(id)) % 14)
 	return npc
 
 
@@ -100,8 +119,24 @@ func _setup_nameplate() -> void:
 	add_child(_marker_label)
 
 
+func _maybe_greet(delta: float, player: Node) -> void:
+	_greet_cooldown -= delta
+	if _greet_cooldown > 0.0 or player == null or _voice_player == null:
+		return
+	if GameManager.state != GameManager.GameState.PLAYING:
+		return
+	if global_position.distance_to(player.global_position) > 4.2:
+		return
+	_greet_cooldown = _rng.randf_range(24.0, 40.0)
+	var pick: Array = GREETINGS[_rng.randi_range(0, GREETINGS.size() - 1)]
+	_voice_player.stream = load(pick[1]) as AudioStream
+	_voice_player.play()
+	EventBus.notification_pushed.emit("%s: %s" % [npc_name, pick[0]], "info")
+
+
 func _physics_process(delta: float) -> void:
 	var player := GameManager.player
+	_maybe_greet(delta, player)
 	if player and global_position.distance_squared_to(player.global_position) > 9025.0: # > 95m away
 		_name_label.visible = false
 		_role_label.visible = false

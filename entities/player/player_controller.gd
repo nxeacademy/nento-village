@@ -46,6 +46,7 @@ var _last_region_name: String = ""
 var _attack_flash_timer: float = 0.0
 var _body_col: CollisionShape3D
 var current_cycle: CharacterBody3D = null
+var sitting_bench: Node3D = null
 
 
 func _ready() -> void:
@@ -149,9 +150,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and not first_person:
-			third_person_dist = maxf(1.8, third_person_dist - 0.35)
+			third_person_dist = maxf(2.0, third_person_dist - 0.55)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and not first_person:
-			third_person_dist = minf(5.2, third_person_dist + 0.35)
+			third_person_dist = minf(7.5, third_person_dist + 0.55)
 
 	if event.is_action_pressed("toggle_camera"):
 		first_person = not first_person
@@ -188,7 +189,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				toggle_build_mode(false)
 
 	if event.is_action_pressed("interact"):
-		if current_cycle != null:
+		if sitting_bench != null:
+			stand_from_bench()
+		elif current_cycle != null:
 			dismount_cycle()
 		else:
 			_perform_interact()
@@ -229,6 +232,10 @@ func _physics_process(delta: float) -> void:
 
 	_action_cooldown = maxf(0.0, _action_cooldown - delta)
 	_attack_flash_timer = maxf(0.0, _attack_flash_timer - delta)
+
+	if sitting_bench != null:
+		_process_sitting(delta)
+		return
 
 	if current_cycle != null:
 		_process_cycling(delta)
@@ -392,6 +399,19 @@ func _update_interaction_ray() -> void:
 					EventBus.interaction_prompt_changed.emit(prompt, sub, true)
 					return
 
+	# Proximity fallback (v1.0.1 fix): the camera ray alone made E unusable —
+	# standing beside a thin cycle/NPC without pixel-perfect crosshair aim
+	# gave no prompt and E did nothing, worst on touch. If the ray found
+	# nothing, take the nearest interactable within reach.
+	var near := _find_nearby_interactable(2.8)
+	if near and near.has_method("get_prompt"):
+		var nprompt: String = near.get_prompt(self)
+		if nprompt != "":
+			_current_interactable = near
+			var nsub: String = near.get_sub_prompt(self) if near.has_method("get_sub_prompt") else ""
+			EventBus.interaction_prompt_changed.emit(nprompt, nsub, true)
+			return
+
 	# Water edge direct prompt when looking at river/pond
 	if _world_ref and _world_ref.has_method("is_looking_at_water"):
 		var w_dist := 4.5 if first_person else (third_person_dist + 4.8)
@@ -403,6 +423,22 @@ func _update_interaction_ray() -> void:
 			return
 
 	EventBus.interaction_prompt_changed.emit("", "", false)
+
+
+func _find_nearby_interactable(max_dist: float) -> Node:
+	var best: Node = null
+	var best_d := max_dist
+	for group_name in ["cycles", "interactables"]:
+		for n in get_tree().get_nodes_in_group(group_name):
+			if n == self or not (n is Node3D):
+				continue
+			if not n.has_method("interact") or not n.has_method("get_prompt"):
+				continue
+			var d := (n as Node3D).global_position.distance_to(global_position)
+			if d < best_d:
+				best_d = d
+				best = n
+	return best
 
 
 func _find_interactable(node: Object) -> Node:
@@ -571,6 +607,46 @@ func apply_quality_preset(preset: String) -> void:
 			camera.far = 920.0
 
 
+func toggle_bench_sit(bench: Node3D) -> void:
+	if sitting_bench == bench:
+		stand_from_bench()
+	elif sitting_bench == null:
+		sit_on_bench(bench)
+
+
+func sit_on_bench(bench: Node3D) -> void:
+	sitting_bench = bench
+	velocity = Vector3.ZERO
+	var facing: float = float(bench.get("bench_facing")) if bench.get("bench_facing") != null else bench.global_rotation.y
+	yaw = facing + PI
+	global_position = bench.global_position + Vector3(0.0, 0.05, 0.0)
+	EventBus.notification_pushed.emit("Sitting on the bench. [E] or move to stand up.", "info")
+
+
+func stand_from_bench() -> void:
+	if sitting_bench == null:
+		return
+	var fwd := -Basis(Vector3.UP, yaw).z
+	global_position = sitting_bench.global_position + fwd * 0.85 + Vector3(0.0, 0.10, 0.0)
+	sitting_bench = null
+	velocity = Vector3.ZERO
+
+
+func _process_sitting(delta: float) -> void:
+	# Stand on any movement / jump input.
+	var iv := Input.get_vector("move_left", "move_right", "move_forward", "move_backward")
+	if iv.length() > 0.25 or Input.is_action_pressed("jump"):
+		stand_from_bench()
+		return
+	global_position = sitting_bench.global_position + Vector3(0.0, 0.05, 0.0)
+	velocity = Vector3.ZERO
+	cam_pivot.position.y = lerpf(cam_pivot.position.y, 1.35, delta * 10.0)
+	cam_pivot.rotation = Vector3(pitch, yaw, 0.0)
+	spring_arm.spring_length = lerpf(spring_arm.spring_length, third_person_dist, delta * 8.0)
+	rig.update_sitting_animation(delta)
+	vitals.tick(delta, false, false, 0.0)
+
+
 func mount_cycle(cycle: CharacterBody3D) -> void:
 	if current_cycle != null or cycle == null:
 		return
@@ -580,7 +656,9 @@ func mount_cycle(cycle: CharacterBody3D) -> void:
 	cycle.rider = self
 	crouching = false
 	_body_col.disabled = true
-	interact_ray.add_exception(cycle)
+	# NOTE: do NOT interact_ray.add_exception(cycle) here — v1.0.0 did, and
+	# the exception was never removed, so after the first dismount the cycle
+	# could never be targeted/mounted again ("E not working" bug).
 	spring_arm.add_excluded_object(cycle.get_rid())
 	rig.set_equipped_tool("")
 	yaw = cycle.rotation.y
@@ -599,6 +677,7 @@ func dismount_cycle() -> void:
 	global_position = exit_pos + Vector3(0.0, 0.12, 0.0)
 	velocity = Vector3.ZERO
 	_body_col.disabled = false
+	interact_ray.remove_exception(cyc) # defensive: clear any stale exception
 	cyc.rider = null
 	current_cycle = null
 	rig.set_equipped_tool(inventory.get_equipped_id())

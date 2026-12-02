@@ -51,6 +51,27 @@ static func get_noise_normal(kind: String) -> NoiseTexture2D:
 	return tex
 
 
+static var _cached_albedo: Dictionary = {}
+
+static func get_albedo_texture(kind: String) -> Texture2D:
+	if _cached_albedo.has(kind):
+		return _cached_albedo[kind]
+	var file := ""
+	match kind:
+		"plaster": file = "plaster"
+		"wood": file = "wood"
+		"stone": file = "stone"
+		"metal": file = "tin"
+		"brick": file = "brick"
+		"roof_tile": file = "roof_tile"
+		"leaf": file = "leaf"
+	var tex: Texture2D = null
+	if file != "":
+		tex = load("res://assets/textures/%s.png" % file) as Texture2D
+	_cached_albedo[kind] = tex
+	return tex
+
+
 static func make_mat(albedo: Color, roughness: float = 0.78, metallic: float = 0.0, detail_kind: String = "", double_sided: bool = false, triplanar: bool = true) -> StandardMaterial3D:
 	var key := "%s_%.2f_%.2f_%s_%s_%s" % [albedo.to_html(), roughness, metallic, detail_kind, str(double_sided), str(triplanar)]
 	if _cached_materials.has(key):
@@ -65,9 +86,20 @@ static func make_mat(albedo: Color, roughness: float = 0.78, metallic: float = 0
 		mat.normal_enabled = true
 		mat.normal_texture = get_noise_normal(detail_kind)
 		mat.normal_scale = 0.65
+		# Real image textures (v1.0.1 graphics overhaul): plaster walls, tin
+		# roofs, wood planks, stone — tinted by the material's albedo colour.
+		var tex := get_albedo_texture(detail_kind)
+		if tex:
+			mat.albedo_texture = tex
 		if triplanar:
 			mat.uv1_triplanar = true
-			mat.uv1_scale = Vector3(0.75, 0.75, 0.75)
+			var ts := 0.45
+			match detail_kind:
+				"plaster": ts = 0.32
+				"stone": ts = 0.38
+				"wood": ts = 0.5
+				"metal": ts = 0.5
+			mat.uv1_scale = Vector3(ts, ts, ts)
 	_cached_materials[key] = mat
 	return mat
 

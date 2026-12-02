@@ -181,7 +181,7 @@ func _build_bicycle_mesh(frame_color: Color) -> void:
 
 	# Rider Seat Marker
 	_rider_seat = Marker3D.new()
-	_rider_seat.position = Vector3(0.0, 0.34, 0.22)
+	_rider_seat.position = Vector3(0.0, 0.95, 0.22) # saddle top (was 0.34 = crank height, rider sank through frame)
 	_tilt_root.add_child(_rider_seat)
 
 
@@ -273,7 +273,7 @@ func set_headlamp(enabled: bool) -> void:
 
 
 func get_seat_world_position() -> Vector3:
-	return _rider_seat.global_position if _rider_seat else global_position + Vector3(0.0, 0.34, 0.22)
+	return _rider_seat.global_position if _rider_seat else global_position + Vector3(0.0, 0.95, 0.22)
 
 
 func _physics_process(delta: float) -> void:

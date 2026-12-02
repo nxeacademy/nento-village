@@ -17,6 +17,17 @@ var use_fsr: bool = true
 var vsync_enabled: bool = true
 var show_fps: bool = false
 
+# === Lobby / Settings (v1.0.1) ===
+var quality_mode: String = "Auto" # Auto | Low | Medium | High
+var shadows_enabled: bool = true
+var fps_cap: int = 0 # 0 = unlimited
+var music_volume: float = 1.0 # 0..1 -> "Music" bus (ambience loops)
+var sfx_volume: float = 1.0 # 0..1 -> "SFX" bus
+## THE one config value for the lobby Multiplayer countdown: launch target.
+## Change this single datetime to move the countdown. No networking exists
+## behind the lobby's Multiplayer button — it is a locked Coming Soon tile.
+const MULTIPLAYER_TARGET_DATETIME := {"year": 2026, "month": 12, "day": 10, "hour": 18, "minute": 0, "second": 0}
+
 var quest_stage: int = 0
 var waypoint: Vector3 = Vector3.INF
 var waypoint_label: String = ""
@@ -225,8 +236,55 @@ func set_graphics_preset(preset: String, save_cfg: bool = true) -> void:
 	EventBus.graphics_preset_changed.emit(graphics_preset)
 
 
+func multiplayer_target_unix() -> int:
+	return Time.get_unix_time_from_datetime_dict(MULTIPLAYER_TARGET_DATETIME)
+
+
+func multiplayer_countdown_text() -> String:
+	var left := maxi(0, multiplayer_target_unix() - int(Time.get_unix_time_from_system()))
+	var d := left / 86400
+	var h := (left % 86400) / 3600
+	var m := (left % 3600) / 60
+	var sec := left % 60
+	return "%d দিন %02d:%02d:%02d / %dd %02dh %02dm %02ds" % [d, h, m, sec, d, h, m, sec]
+
+
+func resolve_quality_preset() -> String:
+	if quality_mode in ["Low", "Medium", "High"]:
+		return quality_mode
+	# Auto: phones favour speed, desktops favour looks.
+	return "Low" if is_mobile_platform() else "Medium"
+
+
+func set_quality_mode(mode: String, save_cfg: bool = true) -> void:
+	if not (mode in ["Auto", "Low", "Medium", "High"]):
+		mode = "Auto"
+	quality_mode = mode
+	set_graphics_preset(resolve_quality_preset(), save_cfg)
+
+
+func apply_audio_volumes() -> void:
+	for bus_name in ["Music", "SFX"]:
+		var idx := AudioServer.get_bus_index(bus_name)
+		if idx >= 0:
+			var v := music_volume if bus_name == "Music" else sfx_volume
+			AudioServer.set_bus_mute(idx, v <= 0.01)
+			AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(v, 0.01)))
+
+
+func apply_all_settings() -> void:
+	Engine.max_fps = fps_cap
+	apply_audio_volumes()
+	apply_graphics_settings()
+
+
 func save_settings() -> void:
 	var cfg := ConfigFile.new()
+	cfg.set_value("graphics", "quality_mode", quality_mode)
+	cfg.set_value("graphics", "shadows", shadows_enabled)
+	cfg.set_value("graphics", "fps_cap", fps_cap)
+	cfg.set_value("audio", "music_volume", music_volume)
+	cfg.set_value("audio", "sfx_volume", sfx_volume)
 	cfg.set_value("graphics", "preset", graphics_preset)
 	cfg.set_value("graphics", "render_scale", render_scale)
 	cfg.set_value("graphics", "use_fsr", use_fsr)
@@ -236,17 +294,31 @@ func save_settings() -> void:
 	cfg.save(SETTINGS_PATH)
 
 
+func is_mobile_platform() -> bool:
+	return OS.has_feature("android") or OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
+
+
 func load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
-		set_graphics_preset("Medium", false)
+		# First run: Auto — phones resolve to Low, desktops to Medium.
+		set_quality_mode("Auto", false)
+		apply_all_settings()
 		return
-	graphics_preset = str(cfg.get_value("graphics", "preset", "Medium"))
+	quality_mode = str(cfg.get_value("graphics", "quality_mode", "Auto"))
+	shadows_enabled = bool(cfg.get_value("graphics", "shadows", true))
+	fps_cap = int(cfg.get_value("graphics", "fps_cap", 0))
+	music_volume = float(cfg.get_value("audio", "music_volume", 1.0))
+	sfx_volume = float(cfg.get_value("audio", "sfx_volume", 1.0))
+	graphics_preset = str(cfg.get_value("graphics", "preset", "Low" if is_mobile_platform() else "Medium"))
+	if quality_mode != "Auto":
+		graphics_preset = quality_mode
 	render_scale = float(cfg.get_value("graphics", "render_scale", 0.85))
 	use_fsr = bool(cfg.get_value("graphics", "use_fsr", true))
 	vsync_enabled = bool(cfg.get_value("graphics", "vsync", true))
 	show_fps = bool(cfg.get_value("graphics", "show_fps", false))
 	mouse_sensitivity = float(cfg.get_value("controls", "mouse_sensitivity", 0.0022))
+	apply_all_settings()
 
 
 func apply_graphics_settings() -> void:
@@ -254,9 +326,17 @@ func apply_graphics_settings() -> void:
 	var vp := get_viewport()
 	if vp:
 		vp.scaling_3d_scale = clampf(render_scale, 0.55, 1.0)
-		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if (use_fsr and render_scale < 0.99) else Viewport.SCALING_3D_MODE_BILINEAR
+		# FSR2 exists only in Forward+; on the Mobile renderer it warns and is
+		# ignored. Mobile uses bilinear scaling (cheap, reliable on phones).
+		var mobile_renderer := RenderingServer.get_current_rendering_method() == "mobile"
+		if mobile_renderer:
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		else:
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if (use_fsr and render_scale < 0.99) else Viewport.SCALING_3D_MODE_BILINEAR
 		vp.msaa_3d = Viewport.MSAA_2X if graphics_preset == "High" else Viewport.MSAA_DISABLED
 	if world_root and world_root.has_method("apply_quality_preset"):
 		world_root.apply_quality_preset(graphics_preset)
+	if world_root and world_root.get("sun_light") != null:
+		(world_root.get("sun_light") as DirectionalLight3D).shadow_enabled = shadows_enabled
 	if player and player.has_method("apply_quality_preset"):
 		player.apply_quality_preset(graphics_preset)

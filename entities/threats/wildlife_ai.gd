@@ -4,7 +4,7 @@ extends CharacterBody3D
 const MeshFactory := preload("res://core/mesh_factory.gd")
 const HumanoidRig := preload("res://entities/player/imon_rig.gd")
 
-enum ThreatType { BOAR, RAIDER }
+enum ThreatType { BOAR, RAIDER, ZOMBIE }
 
 @export var threat_type: int = ThreatType.BOAR
 
@@ -22,6 +22,7 @@ var _attack_cd: float = 0.0
 var _patrol_target: Vector3
 var _respawn_timer: float = 0.0
 var _rng := RandomNumberGenerator.new()
+var _groan_cd: float = 0.0
 
 
 static func create_threat(t_type: int, pos: Vector3, seed_val: int) -> CharacterBody3D:
@@ -54,8 +55,17 @@ static func create_threat(t_type: int, pos: Vector3, seed_val: int) -> Character
 		cap.radius = 0.34
 		cap.height = 1.75
 		col.position = Vector3(0.0, 0.88, 0.0)
-		t._rig = HumanoidRig.create_character(false, Color(0.32, 0.16, 0.14), Color(0.14, 0.14, 0.14), Color(0.68, 0.50, 0.38), Color(0.06, 0.05, 0.05), true, false)
-		t._rig.set_equipped_tool("bamboo_spear")
+		if t_type == ThreatType.ZOMBIE:
+			t.max_hp = 70.0
+			t.hp = 70.0
+			t.attack_damage = 11.0
+			t.move_speed = 4.7
+			t.aggro_range = 17.0
+			# Sickly green skin, torn grey-violet clothes — reads as zombie.
+			t._rig = HumanoidRig.create_character(false, Color(0.30, 0.27, 0.33), Color(0.20, 0.19, 0.22), Color(0.48, 0.63, 0.38), Color(0.16, 0.14, 0.10), true, false)
+		else:
+			t._rig = HumanoidRig.create_character(false, Color(0.32, 0.16, 0.14), Color(0.14, 0.14, 0.14), Color(0.68, 0.50, 0.38), Color(0.06, 0.05, 0.05), true, false)
+			t._rig.set_equipped_tool("bamboo_spear")
 		t.add_child(t._rig)
 
 	col.shape = cap
@@ -147,8 +157,14 @@ func _physics_process(delta: float) -> void:
 				if _rig:
 					_rig.trigger_swing()
 				if player.has_method("take_damage"):
-					var label := "Wild Boar" if threat_type == ThreatType.BOAR else "Forest Raider"
+					var label := "Wild Boar" if threat_type == ThreatType.BOAR else ("Zombie" if threat_type == ThreatType.ZOMBIE else "Forest Raider")
 					player.take_damage(attack_damage, label)
+
+	if chasing and threat_type == ThreatType.ZOMBIE:
+		_groan_cd -= delta
+		if _groan_cd <= 0.0:
+			_groan_cd = randf_range(3.5, 6.5)
+			AudioManager.play_sfx("zombie_groan", global_position, -7.0, randf_range(0.9, 1.15))
 
 	if not chasing:
 		var pd := Vector2(global_position.x - _patrol_target.x, global_position.z - _patrol_target.z).length()
@@ -207,6 +223,16 @@ func _die() -> void:
 				player.progress.record_stat("threats_defeated", 1)
 				player.progress.add_skill_xp("survival", 18.0)
 				player.progress.add_xp(55.0, "Wild boar defeated")
+		elif threat_type == ThreatType.ZOMBIE:
+			player.inventory.add_item("cloth", 1)
+			if randf() < 0.6:
+				player.inventory.add_item("canned_food", 1)
+			if player.get("progress") != null:
+				player.progress.record_stat("threats_defeated", 1)
+				player.progress.add_skill_xp("survival", 24.0)
+				player.progress.add_xp(70.0, "Zombie defeated")
+				player.progress.add_coins(randi_range(12, 32), false)
+			EventBus.notification_pushed.emit("Defeated Zombie (+Cloth, coins)", "craft")
 		else:
 			player.inventory.add_item("canned_food", 1)
 			player.inventory.add_item("scrap_metal", 2)

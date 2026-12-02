@@ -15,7 +15,7 @@ var _river_points: PackedVector2Array = PackedVector2Array()
 func _ready() -> void:
 	_load_streams()
 	_ui_player = AudioStreamPlayer.new()
-	_ui_player.bus = &"Master"
+	_ui_player.bus = &"SFX"
 	add_child(_ui_player)
 
 	_rain_player = _make_loop_player("rain_loop", -36.0)
@@ -24,6 +24,7 @@ func _ready() -> void:
 
 	for i in range(12):
 		var p := AudioStreamPlayer3D.new()
+		p.bus = &"SFX"
 		p.max_distance = 45.0
 		p.unit_size = 5.0
 		add_child(p)
@@ -33,7 +34,7 @@ func _ready() -> void:
 func _load_streams() -> void:
 	var names := [
 		"footstep_dirt", "footstep_grass", "footstep_wood", "footstep_stone", "footstep_water",
-		"chop_hit", "rain_loop", "wind_loop", "river_loop", "campfire_loop",
+		"chop_hit", "zombie_groan", "rain_loop", "wind_loop", "river_loop", "campfire_loop",
 		"thunder", "ui_click", "craft_done", "drink_sip", "bell_ring",
 	]
 	for sname in names:
@@ -49,6 +50,7 @@ func _load_streams() -> void:
 
 func _make_loop_player(stream_name: String, initial_db: float) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
+	p.bus = &"Music"
 	p.volume_db = initial_db
 	add_child(p)
 	if _sfx_streams.has(stream_name):
@@ -65,7 +67,7 @@ func register_world_audio(player: Node3D, water_samples: PackedVector2Array) -> 
 func _process(delta: float) -> void:
 	if not TimeWeather:
 		return
-	var target_rain_db := lerpf(-48.0, -8.0, clampf(TimeWeather.rain_intensity, 0.0, 1.0))
+	var target_rain_db := lerpf(-48.0, -8.0, clampf(TimeWeather.rain_intensity, 0.0, 1.0)) - TimeWeather.shelter_factor * 16.0
 	_rain_player.volume_db = lerpf(_rain_player.volume_db, target_rain_db, delta * 1.5)
 
 	var target_wind_db := lerpf(-34.0, -14.0, clampf(TimeWeather.wind_strength, 0.0, 1.0))

@@ -15,6 +15,10 @@ var target_wind_strength: float = 0.25
 var ambient_temp_c: float = 26.0
 
 var _weather_timer: float = 95.0
+var shelter_factor: float = 0.0 # 1 = fully under a roof (rain hidden + muffled)
+var _shelter_timer: float = 0.0
+var _shelter_target: float = 0.0
+var _dry_cooldown: int = 0 # cycles rain is locked out after a rain spell
 var _thunder_timer: float = 12.0
 var _sun_light: DirectionalLight3D
 var _world_env: WorldEnvironment
@@ -88,7 +92,7 @@ func _process(delta: float) -> void:
 		if _weather_timer <= 0.0:
 			_advance_weather()
 
-	rain_intensity = lerpf(rain_intensity, target_rain_intensity, delta * 0.35)
+	rain_intensity = lerpf(rain_intensity, target_rain_intensity, delta * 0.8) # fast clear-out so rain visibly stops
 	wind_strength = lerpf(wind_strength, target_wind_strength, delta * 0.4)
 
 	if current_weather == "Thunderstorm" and rain_intensity > 0.65:
@@ -105,19 +109,38 @@ func _process(delta: float) -> void:
 	_update_global_shaders()
 
 
+func _is_rain_weather(w: String) -> bool:
+	return w == "Monsoon Rain" or w == "Thunderstorm"
+
+
 func _advance_weather() -> void:
-	_weather_timer = randf_range(85.0, 175.0)
+	# Stateful machine (v1.0.1 fix): the old memoryless re-roll could chain
+	# rain -> rain -> rain forever, so rain "never stopped". Now a rain spell
+	# is ALWAYS followed by dry weather plus a 2-cycle rain lockout, and rain
+	# spells get a bounded, shorter duration.
+	var was_rain := _is_rain_weather(current_weather)
+	if was_rain:
+		_dry_cooldown = 2
+	var allow_rain := not was_rain and _dry_cooldown <= 0
+	if not was_rain and _dry_cooldown > 0:
+		_dry_cooldown -= 1 # counts full dry cycles AFTER the rain spell
 	var roll := randf()
-	if roll < 0.38:
-		set_weather("Clear")
-	elif roll < 0.60:
-		set_weather("Breezy")
-	elif roll < 0.78:
-		set_weather("Overcast")
-	elif roll < 0.92:
-		set_weather("Monsoon Rain")
+	var next := "Clear"
+	if allow_rain and roll >= 0.86:
+		next = "Thunderstorm"
+	elif allow_rain and roll >= 0.68:
+		next = "Monsoon Rain"
+	elif roll < 0.40:
+		next = "Clear"
+	elif roll < 0.66:
+		next = "Breezy"
 	else:
-		set_weather("Thunderstorm")
+		next = "Overcast"
+	set_weather(next)
+	if _is_rain_weather(next):
+		_weather_timer = randf_range(60.0, 110.0)
+	else:
+		_weather_timer = randf_range(110.0, 200.0)
 	if is_running:
 		EventBus.notification_pushed.emit("Weather shifting: %s" % current_weather, "weather")
 
@@ -142,7 +165,7 @@ func _apply_atmosphere(_delta: float) -> void:
 		var night_moon := Color(0.32, 0.44, 0.68)
 		_sun_light.light_color = night_moon.lerp(base_sun, day_factor)
 		var storm_dim := 1.0 - rain_intensity * 0.62
-		var target_energy := lerpf(0.18, 1.65, clampf(elevation, 0.0, 1.0)) * storm_dim
+		var target_energy := lerpf(0.18, 1.85, clampf(elevation, 0.0, 1.0)) * storm_dim
 		if not is_day:
 			target_energy = 0.16 * (1.0 - rain_intensity * 0.4)
 			_sun_light.rotation = Vector3(deg_to_rad(-42.0), deg_to_rad(135.0), 0.0)
@@ -154,8 +177,8 @@ func _apply_atmosphere(_delta: float) -> void:
 		var fog_col := Color(0.08, 0.11, 0.17).lerp(Color(0.68, 0.76, 0.82), day_amt)
 		fog_col = fog_col.lerp(Color(0.38, 0.43, 0.48), rain_intensity * 0.65)
 		env.fog_light_color = fog_col
-		env.fog_density = lerpf(0.0014, 0.0046, rain_intensity) + (1.0 - day_amt) * 0.0008
-		env.ambient_light_energy = lerpf(0.24, 0.55, day_amt) * (1.0 - rain_intensity * 0.35)
+		env.fog_density = lerpf(0.00085, 0.0038, rain_intensity) + (1.0 - day_amt) * 0.0006 # lighter: village stays crisp, fog only far/rain
+		env.ambient_light_energy = lerpf(0.26, 0.72, day_amt) * (1.0 - rain_intensity * 0.35)
 
 	if _sky_material:
 		var day_amt := clampf((elevation + 0.12) * 2.8, 0.0, 1.0)
@@ -167,8 +190,20 @@ func _apply_atmosphere(_delta: float) -> void:
 		_sky_material.sky_horizon_color = sky_hor
 		_sky_material.ground_horizon_color = sky_hor * 0.75
 
+	# Shelter check (v1.0.1): rain used to fall through roofs indoors. A
+	# throttled upward raycast detects cover; while sheltered the rain
+	# particles hide and the rain loop muffles (AudioManager reads
+	# shelter_factor). Cheap: one raycast 4x/sec, no per-particle physics.
+	_shelter_timer -= _delta
+	if _shelter_timer <= 0.0 and _player_ref and is_inside_tree():
+		_shelter_timer = 0.25
+		var from := _player_ref.global_position + Vector3(0.0, 1.6, 0.0)
+		var query := PhysicsRayQueryParameters3D.create(from, from + Vector3(0.0, 24.0, 0.0), 1)
+		var hit: Dictionary = _player_ref.get_world_3d().direct_space_state.intersect_ray(query)
+		_shelter_target = 1.0 if not hit.is_empty() else 0.0
+	shelter_factor = lerpf(shelter_factor, _shelter_target, _delta * 5.0)
 	if _rain_particles:
-		_rain_particles.emitting = rain_intensity > 0.12
+		_rain_particles.emitting = rain_intensity > 0.12 and shelter_factor < 0.5
 		_rain_particles.amount_ratio = clampf(rain_intensity, 0.0, 1.0)
 		if _player_ref:
 			_rain_particles.global_position = _player_ref.global_position + Vector3(0.0, 15.0, 0.0)

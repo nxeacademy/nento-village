@@ -49,6 +49,13 @@ func _register_items() -> void:
 		"max_stack": 1, "weight": 1.1, "damage": 28.0, "chop_power": 8.0,
 		"equip_type": "spear", "color": Color(0.55, 0.72, 0.34),
 	})
+	_add_item("iron_sword", {
+		"name": "Iron Sword",
+		"category": "Weapon",
+		"description": "Forged iron sword. The best defence against zombies and raiders.",
+		"max_stack": 1, "weight": 1.6, "damage": 38.0, "chop_power": 6.0,
+		"equip_type": "sword", "color": Color(0.62, 0.68, 0.74),
+	})
 	_add_item("fishing_rod", {
 		"name": "Bamboo Fishing Rod",
 		"category": "Tool",
@@ -188,6 +195,13 @@ func _register_items() -> void:
 		"max_stack": 10, "weight": 0.4, "hunger": 44.0, "stamina": 25.0, "warmth": 8.0,
 		"color": Color(0.95, 0.94, 0.86),
 	})
+	_add_item("burger", {
+		"name": "Village Burger",
+		"category": "Consumable",
+		"description": "Fresh burger from the market food stall. Boss's favourite.",
+		"max_stack": 10, "weight": 0.4, "hunger": 55.0, "health": 8.0, "stamina": 15.0,
+		"color": Color(0.85, 0.58, 0.30),
+	})
 	_add_item("canned_food", {
 		"name": "Preserved Ration Can",
 		"category": "Consumable",
@@ -257,6 +271,10 @@ func _register_recipes() -> void:
 		{
 			"id": "r_bamboo_spear", "result": "bamboo_spear", "amount": 1, "needs_fire": false,
 			"ingredients": {"bamboo": 3, "stone": 1, "rope": 1},
+		},
+		{
+			"id": "r_iron_sword", "result": "iron_sword", "amount": 1, "needs_fire": true,
+			"ingredients": {"scrap_metal": 4, "wood_log": 1, "rope": 1},
 		},
 		{
 			"id": "r_fishing_rod", "result": "fishing_rod", "amount": 1, "needs_fire": false,
@@ -349,6 +367,9 @@ func get_item_name(id: String) -> String:
 func _register_shop() -> void:
 	shop_stock = [
 		{"id": "canned_food", "price": 55, "stock": 5},
+		{"id": "cooked_fish", "price": 65, "stock": 4},
+		{"id": "cooked_rice", "price": 45, "stock": 5},
+		{"id": "burger", "price": 80, "stock": 6},
 		{"id": "boiled_water", "price": 25, "stock": 6},
 		{"id": "bandage", "price": 85, "stock": 3},
 		{"id": "cloth", "price": 35, "stock": 6},
@@ -357,6 +378,7 @@ func _register_shop() -> void:
 		{"id": "ginger_tea", "price": 40, "stock": 3},
 		{"id": "flashlight", "price": 280, "stock": 1},
 		{"id": "iron_axe", "price": 460, "stock": 1},
+		{"id": "iron_sword", "price": 380, "stock": 1},
 		{"id": "radio_part", "price": 900, "stock": 0},
 	]
 	sell_prices = {

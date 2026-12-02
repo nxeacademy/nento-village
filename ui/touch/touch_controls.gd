@@ -59,7 +59,35 @@ func _build_look_area() -> void:
 	_root.add_child(look)
 
 
+var _touches: Dictionary = {}
+var _pinch_dist := 0.0
+
+func _adjust_zoom(d: float) -> void:
+	var p = GameManager.player
+	if p and "third_person_dist" in p:
+		p.third_person_dist = clampf(p.third_person_dist + d, 2.0, 7.5)
+
+
 func _on_look_input(event: InputEvent) -> void:
+	# Pinch zoom (two-finger) — same zoom as PC mouse wheel.
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_touches[event.index] = event.position
+		else:
+			_touches.erase(event.index)
+		if _touches.size() == 2:
+			var pts: Array = _touches.values()
+			_pinch_dist = (pts[0] as Vector2).distance_to(pts[1])
+		return
+	if event is InputEventScreenDrag:
+		_touches[event.index] = event.position
+		if _touches.size() == 2:
+			var pts: Array = _touches.values()
+			var nd: float = (pts[0] as Vector2).distance_to(pts[1])
+			if _pinch_dist > 0.0:
+				_adjust_zoom((_pinch_dist - nd) * 0.012)
+			_pinch_dist = nd
+			return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		_look_active = event.pressed
 		_look_touch_pos = event.position
@@ -195,3 +223,22 @@ func _layout_buttons() -> void:
 	_btns.append(_make_button("PACK", Vector2(size.x - 300, 18), 58, "toggle_inventory"))
 	_btns.append(_make_button("MAP", Vector2(size.x - 232, 18), 58, "toggle_map"))
 	_btns.append(_make_button("II", Vector2(size.x - 164, 18), 58, "pause"))
+	# Zoom buttons (phone equivalent of PC scroll zoom)
+	var zb1 := Button.new()
+	zb1.text = "+"
+	zb1.custom_minimum_size = Vector2(56, 56)
+	zb1.size = Vector2(56, 56)
+	zb1.position = Vector2(size.x - 84, size.y - 320)
+	zb1.focus_mode = Control.FOCUS_NONE
+	zb1.pressed.connect(func(): _adjust_zoom(-0.7))
+	_root.add_child(zb1)
+	_btns.append(zb1)
+	var zb2 := Button.new()
+	zb2.text = "-"
+	zb2.custom_minimum_size = Vector2(56, 56)
+	zb2.size = Vector2(56, 56)
+	zb2.position = Vector2(size.x - 84, size.y - 252)
+	zb2.focus_mode = Control.FOCUS_NONE
+	zb2.pressed.connect(func(): _adjust_zoom(0.7))
+	_root.add_child(zb2)
+	_btns.append(zb2)

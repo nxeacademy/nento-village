@@ -27,8 +27,9 @@ static func build_terrain_chunks(parent: Node3D, data: WorldTerrainData, terrain
 			var ox := START_POS + float(gx) * CHUNK_SIZE
 			var oz := START_POS + float(gz) * CHUNK_SIZE
 			# Higher density in central playable zone, lighter on far outer rim
-			var center_dist := Vector2(ox + CHUNK_SIZE * 0.5, oz + CHUNK_SIZE * 0.5).length()
-			var segs := 28 if center_dist < 620.0 else 16
+			# Uniform density for ALL chunks: mixed 28/16-seg neighbours left
+			# T-junction cracks along chunk borders (visible terrain seams).
+			var segs := 24
 			var chunk := _build_single_chunk(data, ox, oz, CHUNK_SIZE, segs, terrain_mat)
 			terrain_root.add_child(chunk)
 
@@ -111,13 +112,38 @@ static func _build_single_chunk(data: WorldTerrainData, ox: float, oz: float, si
 	return mi
 
 
+static func build_terrain_chunks_async(parent: Node3D, data: WorldTerrainData, terrain_mat: ShaderMaterial, progress: Callable) -> void:
+	## Chunked terrain build: yields to the main loop after every row so the
+	## loading screen keeps animating and Android never ANRs on a blocked frame.
+	var terrain_root := Node3D.new()
+	terrain_root.name = "TerrainChunks"
+	parent.add_child(terrain_root)
+	const GRID_N := 8
+	const CHUNK_SIZE := 200.0
+	const START_POS := -800.0
+	var done := 0
+	for gz in range(GRID_N):
+		for gx in range(GRID_N):
+			var ox := START_POS + float(gx) * CHUNK_SIZE
+			var oz := START_POS + float(gz) * CHUNK_SIZE
+			# Uniform density for ALL chunks: mixed 28/16-seg neighbours left
+			# T-junction cracks along chunk borders (visible terrain seams).
+			var segs := 24
+			var chunk := _build_single_chunk(data, ox, oz, CHUNK_SIZE, segs, terrain_mat)
+			terrain_root.add_child(chunk)
+			done += 1
+			if progress.is_valid():
+				progress.call(float(done) / float(GRID_N * GRID_N))
+		await (Engine.get_main_loop() as SceneTree).process_frame
+
+
 static func build_water_plane(parent: Node3D, water_shader: Shader) -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = "ValleyWaterPlane"
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(1600.0, 1600.0)
-	plane.subdivide_width = 96
-	plane.subdivide_depth = 96
+	plane.subdivide_width = 32
+	plane.subdivide_depth = 32
 	mi.mesh = plane
 	mi.position = Vector3(0.0, WorldTerrainData.WATER_LEVEL, 0.0)
 	var mat := ShaderMaterial.new()
@@ -126,14 +152,21 @@ static func build_water_plane(parent: Node3D, water_shader: Shader) -> void:
 	parent.add_child(mi)
 
 
-static func build_all_landmarks(parent: Node3D, data: WorldTerrainData, wind_shader: Shader) -> Array[Node3D]:
+static func build_all_landmarks(parent: Node3D, data: WorldTerrainData, wind_shader: Shader, progress: Callable = Callable()) -> Array[Node3D]:
 	var spawn_list: Array[Node3D] = []
+	var _step := 0
+	# Yield between landmark groups so no single frame blocks for seconds
+	# (this was a root cause of the Android black-screen / ANR on phones).
 
 	# === MAP 1: OUR VILLAGE (SOUTH) ===
 	_build_mosque(parent, data, Vector3(0.0, 0.0, 195.0))
 	_build_covered_well(parent, data, Vector3(0.0, 0.0, 310.0))
 	_build_tea_stall(parent, data, Vector3(-24.0, 0.0, 382.0))
 	_build_pond_pier_gazebo(parent, data)
+	_step = 1
+	if progress.is_valid():
+		progress.call(float(_step) / float(6))
+		await (Engine.get_main_loop() as SceneTree).process_frame
 
 	# Houses 1 - 6 (all enterable; each has a furnished bed)
 	_build_rural_house(parent, data, Vector3(-56.0, 0.0, 326.0), deg_to_rad(85.0), Vector3(11.0, 6.2, 8.5), Color(0.78, 0.68, 0.56), Color(0.68, 0.28, 0.18), true, true, true, "House 1") # House 1 (2-story)
@@ -142,6 +175,18 @@ static func build_all_landmarks(parent: Node3D, data: WorldTerrainData, wind_sha
 	_build_rural_house(parent, data, Vector3(82.0, 0.0, 418.0), deg_to_rad(-75.0), Vector3(9.4, 3.7, 7.4), Color(0.82, 0.80, 0.76), Color(0.64, 0.25, 0.22), false, true, true, "House 4") # House 4
 	_build_rural_house(parent, data, Vector3(28.0, 0.0, 404.0), deg_to_rad(-90.0), Vector3(8.5, 3.5, 6.8), Color(0.76, 0.68, 0.58), Color(0.45, 0.48, 0.52), false, true, true, "Imon's")  # House 5 (player home)
 	_build_rural_house(parent, data, Vector3(-82.0, 0.0, 408.0), deg_to_rad(30.0), Vector3(8.4, 3.2, 6.6), Color(0.64, 0.52, 0.36), Color(0.54, 0.44, 0.24), false, true, true, "House 6") # House 6
+
+	# Extra homes (v1.0.1 village beautification): varied sizes/colours/roofs.
+	_build_rural_house(parent, data, Vector3(108.0, 0.0, 458.0), deg_to_rad(-110.0), Vector3(8.8, 3.5, 7.0), Color(0.88, 0.82, 0.70), Color(0.20, 0.48, 0.52), false, true, true, "House 7")
+	_build_rural_house(parent, data, Vector3(-122.0, 0.0, 455.0), deg_to_rad(130.0), Vector3(10.4, 5.8, 8.2), Color(0.80, 0.74, 0.62), Color(0.30, 0.52, 0.30), true, true, true, "House 8")
+	_build_rural_house(parent, data, Vector3(-148.0, 0.0, 238.0), deg_to_rad(95.0), Vector3(8.4, 3.3, 6.6), Color(0.86, 0.76, 0.55), Color(0.72, 0.55, 0.20), false, true, true, "House 9")
+	_build_rural_house(parent, data, Vector3(96.0, 0.0, 192.0), deg_to_rad(-35.0), Vector3(8.6, 3.4, 6.8), Color(0.84, 0.70, 0.60), Color(0.62, 0.24, 0.20), false, true, true, "House 10")
+	_build_rural_house(parent, data, Vector3(-38.0, 0.0, 452.0), deg_to_rad(80.0), Vector3(7.6, 3.1, 6.2), Color(0.88, 0.80, 0.66), Color(0.62, 0.24, 0.18), false, true, false, "House 11")
+	_build_rural_house(parent, data, Vector3(46.0, 0.0, 428.0), deg_to_rad(-100.0), Vector3(6.8, 2.9, 5.8), Color(0.80, 0.86, 0.80), Color(0.30, 0.48, 0.42), false, true, false, "House 12")
+	_build_rural_house(parent, data, Vector3(-52.0, 0.0, 300.0), deg_to_rad(70.0), Vector3(8.4, 3.3, 6.6), Color(0.86, 0.78, 0.60), Color(0.42, 0.30, 0.20), false, true, true, "House 13")
+	_build_rural_house(parent, data, Vector3(58.0, 0.0, 268.0), deg_to_rad(-80.0), Vector3(7.2, 3.0, 6.0), Color(0.82, 0.74, 0.62), Color(0.55, 0.20, 0.16), false, true, false, "House 14")
+	_build_rural_house(parent, data, Vector3(30.0, 0.0, 505.0), deg_to_rad(180.0), Vector3(7.8, 3.2, 6.4), Color(0.78, 0.84, 0.88), Color(0.25, 0.38, 0.55), false, true, false, "House 15")
+	_build_rural_house(parent, data, Vector3(-24.0, 0.0, 520.0), deg_to_rad(175.0), Vector3(6.6, 2.8, 5.6), Color(0.90, 0.84, 0.70), Color(0.60, 0.42, 0.18), false, true, false, "House 16")
 
 	# Starter Campfire & Crate right next to House 5
 	var starter_fire := WorldInteractable.new()
@@ -157,6 +202,10 @@ static func build_all_landmarks(parent: Node3D, data: WorldTerrainData, wind_sha
 	])
 
 	# Village Paddy Bunds
+	_step = 2
+	if progress.is_valid():
+		progress.call(float(_step) / float(6))
+		await (Engine.get_main_loop() as SceneTree).process_frame
 	_build_paddy_bunds(parent, data)
 
 	# === MAP 2: BRIDGES, VALLEY TOWN, MARKET, DEPOT ===
@@ -168,11 +217,19 @@ static func build_all_landmarks(parent: Node3D, data: WorldTerrainData, wind_sha
 	_build_warehouse_depot(parent, data)
 	_build_farm_structures(parent, data)
 	_build_village_dressing(parent, data)
+	_step = 3
+	if progress.is_valid():
+		progress.call(float(_step) / float(6))
+		await (Engine.get_main_loop() as SceneTree).process_frame
 
 	# === FOLIAGE & INTERACTABLE RESOURCES ===
 	_build_foliage_and_resources(parent, data, wind_shader)
 
 	# === VILLAGE BICYCLES (Fast Rideable Travel) ===
+	_step = 4
+	if progress.is_valid():
+		progress.call(float(_step) / float(6))
+		await (Engine.get_main_loop() as SceneTree).process_frame
 	var v_cycle_y := data.get_height(10.5, 405.0)
 	parent.add_child(VillageCycle.create_cycle("village_cycle_1", "Our Village Cycle", Vector3(10.5, v_cycle_y + 0.05, 405.0), deg_to_rad(12.0), Color(0.12, 0.28, 0.18)))
 	var t_cycle_y := data.get_height(-22.0, -108.0)
@@ -203,6 +260,10 @@ static func build_all_landmarks(parent: Node3D, data: WorldTerrainData, wind_sha
 		"hair": Color(0.18, 0.13, 0.10),
 	})
 	parent.add_child(rahim)
+	_step = 5
+	if progress.is_valid():
+		progress.call(float(_step) / float(6))
+		await (Engine.get_main_loop() as SceneTree).process_frame
 
 	var tariq := WorldNPC.create_npc("market_trader", "Tariq", "Market Scavenger", Vector3(95.0, data.get_height(95.0, -35.0), -35.0), Color(0.24, 0.36, 0.44), Color(0.22, 0.22, 0.24), 5.0, {
 		"height": 1.04,
@@ -215,6 +276,21 @@ static func build_all_landmarks(parent: Node3D, data: WorldTerrainData, wind_sha
 		"hair": Color(0.10, 0.08, 0.07),
 	})
 	parent.add_child(tariq)
+
+	# Stall keepers (v1.0.1): stationary behind market counters, greet with
+	# Bangla voice lines via the NPC proximity system.
+	var keeper1 := WorldNPC.create_npc("keeper_salam", "Salam", "Food Stall Keeper", Vector3(82.0, data.get_height(82.0, -53.6), -53.6), Color(0.30, 0.52, 0.34), Color(0.26, 0.24, 0.22), 0.0, {
+		"height": 1.0, "style": "vest", "headwear": "cap", "facial_hair": "beard",
+		"hair_style": "short", "accent": Color(0.85, 0.60, 0.20),
+		"skin": Color(0.58, 0.40, 0.28), "hair": Color(0.08, 0.07, 0.06),
+	})
+	parent.add_child(keeper1)
+	var keeper2 := WorldNPC.create_npc("keeper_rina", "Rina", "Produce Stall Keeper", Vector3(110.0, data.get_height(110.0, -17.6), -17.6), Color(0.72, 0.38, 0.30), Color(0.30, 0.26, 0.30), 0.0, {
+		"height": 0.95, "style": "sari", "headwear": "dupatta", "facial_hair": "",
+		"hair_style": "bun", "accent": Color(0.30, 0.55, 0.60),
+		"skin": Color(0.62, 0.44, 0.31), "hair": Color(0.10, 0.08, 0.07),
+	})
+	parent.add_child(keeper2)
 
 	var villager_locs := [
 		["villager_1", "Farida", "Paddy Farmer", Vector3(-42.0, 0.0, 352.0), Color(0.62, 0.26, 0.32), {
@@ -234,6 +310,41 @@ static func build_all_landmarks(parent: Node3D, data: WorldTerrainData, wind_sha
 			"skin": Color(0.58, 0.40, 0.29), "hair": Color(0.14, 0.11, 0.09),
 		}],
 	]
+	villager_locs.append(["villager_4", "Kamal", "Rickshaw Puller", Vector3(20.0, 0.0, 330.0), Color(0.30, 0.42, 0.55), {
+			"height": 1.0, "style": "vest", "headwear": "cap", "facial_hair": "moustache",
+			"hair_style": "short", "accent": Color(0.80, 0.62, 0.20),
+			"skin": Color(0.62, 0.44, 0.31), "hair": Color(0.10, 0.08, 0.07),
+		}])
+	villager_locs.append(["villager_5", "Ayesha", "School Teacher", Vector3(-30.0, 0.0, 395.0), Color(0.36, 0.55, 0.48), {
+			"height": 0.95, "style": "sari", "headwear": "dupatta", "facial_hair": "",
+			"hair_style": "bun", "accent": Color(0.24, 0.44, 0.55),
+			"skin": Color(0.72, 0.52, 0.40), "hair": Color(0.12, 0.09, 0.07),
+		}])
+	villager_locs.append(["villager_6", "Jamal", "Paddy Farmer", Vector3(60.0, 0.0, 255.0), Color(0.55, 0.48, 0.30), {
+			"height": 1.02, "style": "kurta", "headwear": "straw_hat", "facial_hair": "beard",
+			"hair_style": "short", "accent": Color(0.48, 0.55, 0.24),
+			"skin": Color(0.58, 0.41, 0.29), "hair": Color(0.14, 0.11, 0.09),
+		}])
+	villager_locs.append(["villager_7", "Harun", "Fisherman", Vector3(120.0, 0.0, 285.0), Color(0.28, 0.44, 0.52), {
+			"height": 1.0, "style": "kurta", "headwear": "straw_hat", "facial_hair": "",
+			"hair_style": "short", "accent": Color(0.30, 0.50, 0.55),
+			"skin": Color(0.55, 0.38, 0.27), "hair": Color(0.10, 0.08, 0.07),
+		}])
+	villager_locs.append(["villager_8", "Dadu Karim", "Village Elder", Vector3(8.0, 0.0, 235.0), Color(0.88, 0.86, 0.80), {
+			"height": 0.96, "style": "kurta", "headwear": "cap", "facial_hair": "beard",
+			"hair_style": "bald", "accent": Color(0.80, 0.78, 0.72),
+			"skin": Color(0.66, 0.48, 0.34), "hair": Color(0.85, 0.84, 0.82),
+		}])
+	villager_locs.append(["villager_9", "Shila", "Weaver", Vector3(-58.0, 0.0, 420.0), Color(0.58, 0.30, 0.52), {
+			"height": 0.93, "style": "sari", "headwear": "dupatta", "facial_hair": "",
+			"hair_style": "bun", "accent": Color(0.72, 0.45, 0.20),
+			"skin": Color(0.60, 0.43, 0.30), "hair": Color(0.09, 0.07, 0.06),
+		}])
+	villager_locs.append(["villager_10", "Rafiq", "Carpenter", Vector3(100.0, 0.0, 205.0), Color(0.48, 0.36, 0.24), {
+			"height": 1.03, "style": "vest", "headwear": "", "facial_hair": "beard",
+			"hair_style": "short", "accent": Color(0.55, 0.40, 0.22),
+			"skin": Color(0.57, 0.40, 0.28), "hair": Color(0.12, 0.09, 0.07),
+		}])
 	for v in villager_locs:
 		var vp: Vector3 = v[3]
 		vp.y = data.get_height(vp.x, vp.z)
@@ -254,6 +365,16 @@ static func build_all_landmarks(parent: Node3D, data: WorldTerrainData, wind_sha
 	for i in range(raider_spots.size()):
 		var rp: Vector2 = raider_spots[i]
 		parent.add_child(SurvivalThreat.create_threat(SurvivalThreat.ThreatType.RAIDER, Vector3(rp.x, data.get_height(rp.x, rp.y) + 0.2, rp.y), 500 + i))
+
+	# Zombies (v1.0.1): remote forest/hill spots, far from the village centre
+	# so daytime village life stays safe; capped at 6 for phone performance.
+	var zombie_spots := [
+		Vector2(-350.0, -300.0), Vector2(280.0, -330.0), Vector2(-440.0, 160.0),
+		Vector2(400.0, 260.0), Vector2(-240.0, -480.0), Vector2(120.0, -520.0),
+	]
+	for i in range(zombie_spots.size()):
+		var zp: Vector2 = zombie_spots[i]
+		parent.add_child(SurvivalThreat.create_threat(SurvivalThreat.ThreatType.ZOMBIE, Vector3(zp.x, data.get_height(zp.x, zp.y) + 0.2, zp.y), 900 + i))
 
 	return spawn_list
 
@@ -457,7 +578,7 @@ static func _build_rural_house(parent: Node3D, data: WorldTerrainData, pos: Vect
 	var mat_glass := MeshFactory.make_mat(Color(0.13, 0.18, 0.19), 0.22, 0.15)
 	var mat_trim := MeshFactory.make_mat(Color(0.90, 0.86, 0.76), 0.82, 0.0, "plaster")
 
-	_add_box_part(root, Vector3(0.0, 0.2, 0.0), Vector3(size.x + 1.2, 0.4, size.z + 1.4), mat_plinth)
+	_add_box_part(root, Vector3(0.0, -0.25, 0.0), Vector3(size.x + 1.2, 1.3, size.z + 1.4), mat_plinth) # deep plinth: buried skirt, no floating corners on slopes
 
 	if enterable:
 		# Hollow cottage: four walls, a framed doorway, and a furnished room.
@@ -587,6 +708,15 @@ static func _add_veranda_bench(parent: Node3D, x: float, z: float, rot_deg: floa
 	bench.position = Vector3(x, 0.0, z)
 	bench.rotation_degrees.y = rot_deg
 	parent.add_child(bench)
+	# Solid seat collision (v1.0.1): benches were walk-through decoration.
+	var bsb := StaticBody3D.new()
+	var bcs := CollisionShape3D.new()
+	var bbox := BoxShape3D.new()
+	bbox.size = Vector3(1.55, 0.5, 0.55)
+	bcs.shape = bbox
+	bcs.position = Vector3(0.0, 0.25, 0.0)
+	bsb.add_child(bcs)
+	bench.add_child(bsb)
 
 	var mat_frame := MeshFactory.make_mat(Color(0.40, 0.27, 0.16), 0.88, 0.0, "wood")
 	var mat_slat := MeshFactory.make_mat(Color(0.58, 0.42, 0.25), 0.84, 0.0, "wood")
@@ -944,9 +1074,11 @@ static func _build_concrete_bridge(parent: Node3D, pos: Vector3, rot_y: float) -
 	# Bridge piers into riverbed
 	for pz in [-14.0, 0.0, 14.0]:
 		_add_box_part(root, Vector3(0.0, -3.2, pz), Vector3(8.5, 6.2, 1.4), mat_conc)
-	# Gentle ramp ends
-	_add_box_part(root, Vector3(0.0, -0.35, -24.5), Vector3(9.5, 0.55, 8.0), mat_asp, true, Vector3(-8.0, 0.0, 0.0))
-	_add_box_part(root, Vector3(0.0, -0.35, 24.5), Vector3(9.5, 0.55, 8.0), mat_asp, true, Vector3(8.0, 0.0, 0.0))
+	# Gentle ramp ends — near-edge top FLUSH with deck top (0.275): the old
+	# ramps stood ~0.2 m proud and blocked walking like a wall (verified by
+	# bridge walk test stalling at the junction).
+	_add_box_part(root, Vector3(0.0, -0.41, -27.0), Vector3(9.5, 0.5, 10.0), mat_asp, true, Vector3(-5.0, 0.0, 0.0))
+	_add_box_part(root, Vector3(0.0, -0.41, 27.0), Vector3(9.5, 0.5, 10.0), mat_asp, true, Vector3(5.0, 0.0, 0.0))
 
 
 static func _build_wooden_bridge(parent: Node3D, pos: Vector3, rot_y: float) -> void:
@@ -955,9 +1087,18 @@ static func _build_wooden_bridge(parent: Node3D, pos: Vector3, rot_y: float) -> 
 	root.rotation.y = rot_y
 	parent.add_child(root)
 	var mat_wood := MeshFactory.make_mat(Color(0.44, 0.31, 0.19), 0.86, 0.0, "wood")
-	_add_box_part(root, Vector3(0.0, 0.0, 0.0), Vector3(4.2, 0.35, 36.0), mat_wood)
-	_add_box_part(root, Vector3(-1.95, 0.65, 0.0), Vector3(0.22, 0.9, 36.0), mat_wood)
-	_add_box_part(root, Vector3(1.95, 0.65, 0.0), Vector3(0.22, 0.9, 36.0), mat_wood)
+	var mat_dark := MeshFactory.make_mat(Color(0.34, 0.24, 0.14), 0.88, 0.0, "wood")
+	# Completed v1.0.1: was a 36 m deck floating over a ~56 m bank-to-bank
+	# crossing with no ramps/supports. Now: 52 m deck + end ramps + piers.
+	_add_box_part(root, Vector3(0.0, 0.0, 0.0), Vector3(4.2, 0.35, 52.0), mat_wood)
+	_add_box_part(root, Vector3(-1.95, 0.65, 0.0), Vector3(0.22, 0.9, 52.0), mat_wood)
+	_add_box_part(root, Vector3(1.95, 0.65, 0.0), Vector3(0.22, 0.9, 52.0), mat_wood)
+	for pz in [-18.0, -6.0, 6.0, 18.0]:
+		_add_box_part(root, Vector3(-1.6, -2.6, pz), Vector3(0.42, 5.2, 0.42), mat_dark)
+		_add_box_part(root, Vector3(1.6, -2.6, pz), Vector3(0.42, 5.2, 0.42), mat_dark)
+		_add_box_part(root, Vector3(0.0, -0.55, pz), Vector3(4.0, 0.3, 0.5), mat_dark)
+	_add_box_part(root, Vector3(0.0, -0.30, -29.0), Vector3(4.2, 0.32, 7.0), mat_wood, true, Vector3(-7.0, 0.0, 0.0))
+	_add_box_part(root, Vector3(0.0, -0.30, 29.0), Vector3(4.2, 0.32, 7.0), mat_wood, true, Vector3(7.0, 0.0, 0.0))
 
 
 static func _build_fountain_plaza(parent: Node3D, data: WorldTerrainData, pos: Vector3) -> void:
@@ -1122,6 +1263,15 @@ static func _build_market_square(parent: Node3D, data: WorldTerrainData) -> void
 				var strip_mat: Material = cream_cloth if v % 2 == 1 else canopy_mat
 				var strip := _add_box_part(stall, Vector3(vx, 2.18, 1.53), Vector3(0.72, 0.40, 0.035), strip_mat, false)
 				strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			# Visible goods piled on the counter (fruit/produce stacks).
+			var goods_cols := [Color(0.85, 0.45, 0.15), Color(0.45, 0.65, 0.25), Color(0.80, 0.25, 0.22), Color(0.90, 0.75, 0.30)]
+			for g in range(4):
+				var gx := -1.5 + float(g) * 1.0
+				var gm := MeshFactory.make_mat(goods_cols[(idx + g) % 4], 0.7, 0.0, "cloth", true)
+				var pile := _add_box_part(stall, Vector3(gx, 1.02, 0.35), Vector3(0.62, 0.24, 0.62), gm, false)
+				pile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				var top := _add_box_part(stall, Vector3(gx, 1.20, 0.35), Vector3(0.40, 0.14, 0.40), gm, false)
+				top.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			if idx % 3 == 0:
 				_add_loot_crate(parent, data, Vector3(mx + 1.8, 0.0, mz + 1.8), "Market Stall Crate", [
 					{"id": "canned_food", "count": 1},
@@ -2242,6 +2392,8 @@ static func _build_shrub_field(parent: Node3D, data: WorldTerrainData, rng: Rand
 		var cz := rng.randf_range(185.0, 505.0)
 		if absf(cx) < 8.5 or data.is_water_at(cx, cz) or _inside_paddy(cx, cz):
 			continue
+		if data.get_splat(cx, cz).r > 0.12:
+			continue # road mask
 		var lobes := rng.randi_range(3, 6)
 		for i in range(lobes):
 			var px := cx + rng.randf_range(-0.62, 0.62)
@@ -2318,6 +2470,8 @@ static func _build_ground_cover(parent: Node3D, data: WorldTerrainData, rng: Ran
 		var cz := rng.randf_range(-70.0, 520.0)
 		if absf(cx) < 7.0 or data.is_water_at(cx, cz) or _inside_paddy(cx, cz) or _inside_village_building(cx, cz) or _inside_market_pad(cx, cz):
 			continue
+		if data.get_splat(cx, cz).r > 0.12:
+			continue # no grass tufts on roads/paths
 		var lobes := rng.randi_range(4, 9)
 		for i in range(lobes):
 			var ang := rng.randf() * TAU
@@ -2326,6 +2480,8 @@ static func _build_ground_cover(parent: Node3D, data: WorldTerrainData, rng: Ran
 			var pz := cz + sin(ang) * dist
 			if absf(px) < 5.0 or data.is_water_at(px, pz) or _inside_paddy(px, pz) or _inside_village_building(px, pz) or _inside_market_pad(px, pz):
 				continue
+			if data.get_splat(px, pz).r > 0.12:
+				continue # road mask
 			var py := data.get_height(px, pz)
 			if py < WorldTerrainData.WATER_LEVEL + 0.15:
 				continue
@@ -2333,7 +2489,7 @@ static func _build_ground_cover(parent: Node3D, data: WorldTerrainData, rng: Ran
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, rng.randf_range(0.8, 1.3), s))
 			transforms.append(Transform3D(basis, Vector3(px, py + 0.01, pz)))
 			var tint := rng.randf_range(0.78, 1.10)
-			colors.append(Color(0.31 * tint, 0.47 * tint, 0.18 * tint))
+			colors.append(Color(0.62 * tint, 0.92 * tint, 0.38 * tint)) # bright: vertex col x instance col was double-darkening tufts to black
 	if not transforms.is_empty():
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color.WHITE
@@ -2368,6 +2524,8 @@ static func _build_ground_cover(parent: Node3D, data: WorldTerrainData, rng: Ran
 		var pz := rng.randf_range(-60.0, 500.0)
 		if absf(px) < 5.4 or data.is_water_at(px, pz) or _inside_paddy(px, pz) or _inside_village_building(px, pz) or _inside_market_pad(px, pz):
 			continue
+		if data.get_splat(px, pz).r > 0.12:
+			continue # road mask
 		var py := data.get_height(px, pz)
 		if py < WorldTerrainData.WATER_LEVEL + 0.2:
 			continue
@@ -2614,10 +2772,11 @@ static func _build_village_infill(parent: Node3D, data: WorldTerrainData) -> voi
 
 static func _add_world_bench(parent: Node3D, data: WorldTerrainData, pos: Vector2, rot_deg: float) -> void:
 	var y := data.get_height(pos.x, pos.y)
-	var anchor := Node3D.new()
+	var anchor := WorldInteractable.new()
 	anchor.position = Vector3(pos.x, y, pos.y)
 	parent.add_child(anchor)
 	_add_veranda_bench(anchor, 0.0, 0.0, rot_deg)
+	anchor.setup_bench(deg_to_rad(rot_deg))
 
 
 static func _add_haystack(parent: Node3D, data: WorldTerrainData, pos: Vector2) -> void:
@@ -2848,6 +3007,12 @@ static func _spawn_ambient_animals(parent: Node3D, data: WorldTerrainData) -> vo
 	_add_ambient_animal(parent, data, "goat", Vector2(56.0, 410.0), 4.5, 201)
 	_add_ambient_animal(parent, data, "goat", Vector2(-50.0, 350.0), 4.0, 202)
 	_add_ambient_animal(parent, data, "cat", Vector2(-19.0, 379.0), 0.8, 301)
+	_add_ambient_animal(parent, data, "cat", Vector2(30.0, 300.0), 1.2, 302)
+	_add_ambient_animal(parent, data, "cat", Vector2(90.0, -30.0), 1.0, 303)
+	_add_ambient_animal(parent, data, "dog", Vector2(14.0, 430.0), 6.0, 501)
+	_add_ambient_animal(parent, data, "dog", Vector2(-40.0, 260.0), 7.0, 502)
+	_add_ambient_animal(parent, data, "dog", Vector2(70.0, 350.0), 6.5, 503)
+	_add_ambient_animal(parent, data, "dog", Vector2(95.0, -45.0), 5.0, 504)
 	_add_ambient_animal(parent, data, "cow", Vector2(-98.0, 448.0), 5.5, 401)
 	_add_ambient_animal(parent, data, "cow", Vector2(142.0, 430.0), 5.0, 402)
 
@@ -2888,11 +3053,23 @@ static func _build_foliage_and_resources(parent: Node3D, data: WorldTerrainData,
 		var vis := Node3D.new()
 		node.add_child(vis)
 		for k in range(3):
+			var blen := rng.randf_range(4.8, 6.8)
 			var stalk := MeshInstance3D.new()
-			stalk.mesh = MeshFactory.create_tapered_limb(0.06, 0.11, rng.randf_range(6.0, 9.0), 7, 3, false)
-			stalk.position = Vector3(rng.randf_range(-0.4, 0.4), 3.6, rng.randf_range(-0.4, 0.4))
+			stalk.mesh = MeshFactory.create_tapered_limb(0.06, 0.11, blen, 7, 3, false)
+			stalk.position = Vector3(rng.randf_range(-0.4, 0.4), blen * 0.5, rng.randf_range(-0.4, 0.4))
+			stalk.rotation_degrees = Vector3(rng.randf_range(-3.0, 3.0), 0.0, rng.randf_range(-3.0, 3.0))
 			stalk.material_override = mat_bamboo
 			vis.add_child(stalk)
+			# Leafy crown so culms read as bamboo, not bare green spikes.
+			var leaves := MeshInstance3D.new()
+			var lm := SphereMesh.new()
+			lm.radius = 0.55
+			lm.height = 0.8
+			leaves.mesh = lm
+			leaves.position = stalk.position + Vector3(0.0, blen * 0.52, 0.0)
+			leaves.scale = Vector3(1.25, 0.75, 1.25)
+			leaves.material_override = mat_bamboo
+			vis.add_child(leaves)
 		var sb := StaticBody3D.new()
 		var cs := CollisionShape3D.new()
 		var cyl := CylinderShape3D.new()
@@ -3038,6 +3215,8 @@ static func _scatter_pickups(parent: Node3D, data: WorldTerrainData, rng: Random
 		var pz := rng.randf_range(rz.x, rz.y)
 		if data.is_water_at(px, pz):
 			continue
+		if data.get_splat(px, pz).r > 0.12:
+			continue # keep pickups off roads
 		var py := data.get_height(px, pz)
 		var node := WorldInteractable.new()
 		node.position = Vector3(px, py + 0.18, pz)
@@ -3065,6 +3244,7 @@ static func _scatter_pickups(parent: Node3D, data: WorldTerrainData, rng: Random
 static func _build_instanced_forest(parent: Node3D, data: WorldTerrainData, rng: RandomNumberGenerator, wind_shader: Shader) -> void:
 	var tree_transforms: Array[Transform3D] = []
 	var trunk_transforms: Array[Transform3D] = []
+	var branch_transforms: Array[Transform3D] = []
 
 	for _i in range(950):
 		var x := rng.randf_range(-740.0, 740.0)
@@ -3088,13 +3268,21 @@ static func _build_instanced_forest(parent: Node3D, data: WorldTerrainData, rng:
 		var t_crown := Transform3D(Basis(Vector3.UP, rot).scaled(Vector3(sc * 1.1, sc * 1.35, sc * 1.1)), Vector3(x, y + 6.2 * sc, z))
 		trunk_transforms.append(t_trunk)
 		tree_transforms.append(t_crown)
+		# Real branches: two angled limbs per tree from the trunk top.
+		for b in range(2):
+			var bang := rot + float(b) * 2.4 + sc
+			var tilt := 0.85 if b == 0 else 1.05
+			var bbasis := Basis(Vector3.UP, bang) * Basis(Vector3.RIGHT, tilt)
+			var bdir := bbasis * Vector3.UP
+			branch_transforms.append(Transform3D(Basis(bbasis.orthonormalized()).scaled(Vector3(sc, sc, sc)), Vector3(x, y + 4.9 * sc, z) + bdir * 1.05 * sc))
 
 	var mm_trunk := MultiMesh.new()
 	mm_trunk.transform_format = MultiMesh.TRANSFORM_3D
 	var tc := CylinderMesh.new()
-	tc.top_radius = 0.24
-	tc.bottom_radius = 0.38
+	tc.top_radius = 0.16
+	tc.bottom_radius = 0.44
 	tc.height = 5.2
+	tc.radial_segments = 7
 	mm_trunk.mesh = tc
 	mm_trunk.instance_count = trunk_transforms.size()
 	for i in range(trunk_transforms.size()):
@@ -3102,27 +3290,55 @@ static func _build_instanced_forest(parent: Node3D, data: WorldTerrainData, rng:
 
 	var mmi_trunk := MultiMeshInstance3D.new()
 	mmi_trunk.multimesh = mm_trunk
-	mmi_trunk.material_override = MeshFactory.make_mat(Color(0.32, 0.22, 0.15), 0.90)
+	mmi_trunk.material_override = MeshFactory.make_mat(Color(0.55, 0.42, 0.30), 0.92, 0.0, "wood") # bark texture
 	mmi_trunk.add_to_group("foliage_lod")
 	mmi_trunk.visibility_range_end = 480.0
 	parent.add_child(mmi_trunk)
 
 	var mm_crown := MultiMesh.new()
 	mm_crown.transform_format = MultiMesh.TRANSFORM_3D
-	var cc := CylinderMesh.new()
-	cc.top_radius = 0.25
-	cc.bottom_radius = 2.6
-	cc.height = 5.8
+	mm_crown.use_colors = true
+	# Rounded canopy sphere — the old cone (top_r 0.25 / bottom_r 2.6) read as
+	# bare green spikes/cones at distance, a key "shit graphics" complaint.
+	var cc := SphereMesh.new()
+	cc.radius = 2.5
+	cc.height = 4.2
+	cc.radial_segments = 10
+	cc.rings = 6
 	mm_crown.mesh = cc
 	mm_crown.instance_count = tree_transforms.size()
 	for i in range(tree_transforms.size()):
 		mm_crown.set_instance_transform(i, tree_transforms[i])
+		var tint := 0.82 + 0.36 * fmod(float(i) * 0.61803, 1.0)
+		mm_crown.set_instance_color(i, Color(0.9 * tint, 1.0 * tint, 0.88 * tint))
 
-	var crown_mat := ShaderMaterial.new()
-	crown_mat.shader = wind_shader
-	crown_mat.set_shader_parameter("base_color", Color(0.11, 0.28, 0.10))
-	crown_mat.set_shader_parameter("tip_color", Color(0.24, 0.46, 0.16))
-	crown_mat.set_shader_parameter("sway_scale", 0.04)
+	# Branches (instanced, bark) — trees were trunk+blob; branches make the
+	# silhouette read as a real tree at distance.
+	if not branch_transforms.is_empty():
+		var mm_br := MultiMesh.new()
+		mm_br.transform_format = MultiMesh.TRANSFORM_3D
+		var bc := CylinderMesh.new()
+		bc.top_radius = 0.05
+		bc.bottom_radius = 0.13
+		bc.height = 2.6
+		bc.radial_segments = 5
+		mm_br.mesh = bc
+		mm_br.instance_count = branch_transforms.size()
+		for i in range(branch_transforms.size()):
+			mm_br.set_instance_transform(i, branch_transforms[i])
+		var mmi_br := MultiMeshInstance3D.new()
+		mmi_br.multimesh = mm_br
+		mmi_br.material_override = MeshFactory.make_mat(Color(0.50, 0.38, 0.27), 0.92, 0.0, "wood")
+		mmi_br.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mmi_br)
+
+	# Canopy: leaf-textured standard material (real leaf image detail) with
+	# per-instance tint variation; wind sway kept on the smaller top layer.
+	var crown_mat := StandardMaterial3D.new()
+	crown_mat.albedo_texture = MeshFactory.get_albedo_texture("leaf")
+	crown_mat.albedo_color = Color(0.75, 0.85, 0.70)
+	crown_mat.roughness = 0.92
+	crown_mat.uv1_scale = Vector3(2.5, 2.5, 2.5)
 
 	var mmi_crown := MultiMeshInstance3D.new()
 	mmi_crown.multimesh = mm_crown
@@ -3130,3 +3346,27 @@ static func _build_instanced_forest(parent: Node3D, data: WorldTerrainData, rng:
 	mmi_crown.add_to_group("foliage_lod")
 	mmi_crown.visibility_range_end = 520.0
 	parent.add_child(mmi_crown)
+
+	# Collision for instanced forest (v1.0.1): MultiMesh trees had NO bodies
+	# at all, so the player walked straight through every forest tree.
+	# One StaticBody per 120 m cell, shared cylinder shape — cheap & solid.
+	var trunk_shape := CylinderShape3D.new()
+	trunk_shape.radius = 0.42
+	trunk_shape.height = 5.6
+	var cells: Dictionary = {}
+	for t in trunk_transforms:
+		var cell := Vector2i(floori(t.origin.x / 120.0), floori(t.origin.z / 120.0))
+		if not cells.has(cell):
+			cells[cell] = []
+		(cells[cell] as Array).append(t)
+	for cell in cells.keys():
+		var body := StaticBody3D.new()
+		body.position = Vector3(float(cell.x) * 120.0 + 60.0, 0.0, float(cell.y) * 120.0 + 60.0)
+		for t in (cells[cell] as Array):
+			var tt: Transform3D = t
+			var cs := CollisionShape3D.new()
+			cs.shape = trunk_shape
+			var sc: float = tt.basis.get_scale().x
+			cs.transform = Transform3D(Basis(tt.basis.get_rotation_quaternion()).scaled(Vector3(sc, sc, sc)), tt.origin - body.position)
+			body.add_child(cs)
+		parent.add_child(body)

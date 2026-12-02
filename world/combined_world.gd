@@ -16,73 +16,118 @@ var placed_buildings_root: Node3D
 var placed_records: Array[Dictionary] = []
 
 var _water_ray_helper: RayCast3D
+var _terrain_mat: ShaderMaterial
+
+
+var build_complete := false
+
+
+func is_mobile_renderer() -> bool:
+	return RenderingServer.get_current_rendering_method() == "mobile"
 
 
 func _ready() -> void:
 	GameManager.world_root = self
 	terrain_data = WorldTerrainData.new()
-
 	_setup_environment()
 	_setup_rain_particles()
 
+
+## Async world build — called by Main (directly or via the loading screen).
+## Reports progress in 0..1 through `progress(fraction, label)`.
+func build_world_async(progress: Callable) -> void:
+	if build_complete:
+		return
 	var terrain_shader := load("res://shaders/terrain.gdshader") as Shader
 	var water_shader := load("res://shaders/water.gdshader") as Shader
 	var wind_shader := load("res://shaders/wind_foliage.gdshader") as Shader
-
 	var terrain_mat := ShaderMaterial.new()
 	terrain_mat.shader = terrain_shader
+	terrain_mat.set_shader_parameter("grass_tex", load("res://assets/textures/grass.png"))
+	terrain_mat.set_shader_parameter("dirt_tex", load("res://assets/textures/dirt.png"))
+	terrain_mat.set_shader_parameter("asphalt_tex", load("res://assets/textures/asphalt.png"))
+	_terrain_mat = terrain_mat
 
-	WorldBuilder.build_terrain_chunks(self, terrain_data, terrain_mat)
+	if progress.is_valid():
+		progress.call(0.02, "Terrain তৈরি হচ্ছে… / Building terrain…")
+	await WorldBuilder.build_terrain_chunks_async(self, terrain_data, terrain_mat,
+		func(f: float) -> void:
+			if progress.is_valid():
+				progress.call(0.02 + f * 0.38, "Terrain তৈরি হচ্ছে… / Building terrain…"))
+
+	if progress.is_valid():
+		progress.call(0.42, "নদী ও পানি… / River & water…")
 	WorldBuilder.build_water_plane(self, water_shader)
-	WorldBuilder.build_all_landmarks(self, terrain_data, wind_shader)
+	await get_tree().process_frame
+
+	if progress.is_valid():
+		progress.call(0.45, "গ্রাম তৈরি হচ্ছে… / Building village…")
+	await WorldBuilder.build_all_landmarks(self, terrain_data, wind_shader,
+		func(f: float) -> void:
+			if progress.is_valid():
+				progress.call(0.45 + f * 0.40, "গ্রাম তৈরি হচ্ছে… / Building village…"))
 
 	placed_buildings_root = Node3D.new()
 	placed_buildings_root.name = "PlayerBuildings"
 	add_child(placed_buildings_root)
 
-	# Spawn Imon Khan at south entrance road looking north toward Our Village & Mosque
+	if progress.is_valid():
+		progress.call(0.90, "গ্রামবাসী আসছে… / Villagers arriving…")
 	player = PlayerController.new()
 	var spawn_y := terrain_data.get_height(0.0, 440.0)
 	player.position = Vector3(0.0, spawn_y + 0.25, 440.0)
 	player.set_world_reference(self)
 	add_child(player)
+	await get_tree().process_frame
 
 	TimeWeather.register_scene_nodes(sun_light, world_env, rain_particles, player)
 	AudioManager.register_world_audio(player, terrain_data.get_river_audio_samples())
 	apply_quality_preset(GameManager.graphics_preset)
+	build_complete = true
+	if progress.is_valid():
+		progress.call(1.0, "প্রস্তুত! / Ready!")
 
 
 func apply_quality_preset(preset: String) -> void:
 	var env := world_env.environment if world_env else null
+	var mobile := is_mobile_renderer()
 	var foliage_mult := 0.8
+	# SSAO/SSIL do not exist in the Mobile renderer (engine warns + ignores
+	# them) — only enable on Forward+ (PC High). Mobile gets fake AO baked
+	# into the terrain/foliage shaders instead.
+	var use_ss := not mobile
+	if _terrain_mat:
+		_terrain_mat.set_shader_parameter("detail_level", 0.0 if preset == "Low" else 1.0)
 	match preset:
 		"Low":
 			RenderingServer.directional_shadow_atlas_set_size(1024, false)
 			if sun_light:
 				sun_light.shadow_enabled = true
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-				sun_light.directional_shadow_max_distance = 65.0
+				sun_light.directional_shadow_max_distance = 70.0
+				sun_light.shadow_normal_bias = 1.2
 			if env:
 				env.ssao_enabled = false
 				env.ssil_enabled = false
 				env.glow_enabled = false
-				env.fog_density = 0.0016
+				env.fog_density = 0.0019
 			if rain_particles:
-				rain_particles.amount = 420
+				rain_particles.amount = 350
 			foliage_mult = 0.52
 		"Medium":
 			RenderingServer.directional_shadow_atlas_set_size(2048, true)
 			if sun_light:
 				sun_light.shadow_enabled = true
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun_light.directional_shadow_max_distance = 145.0
+				sun_light.directional_shadow_max_distance = 130.0
+				sun_light.shadow_normal_bias = 0.9
 			if env:
-				env.ssao_enabled = true
+				env.ssao_enabled = use_ss
 				env.ssao_radius = 1.3
 				env.ssil_enabled = false
 				env.glow_enabled = true
-				env.glow_intensity = 0.36
-				env.fog_density = 0.00105
+				env.glow_intensity = 0.28
+				env.fog_density = 0.00125
 			if rain_particles:
 				rain_particles.amount = 850
 			foliage_mult = 0.80
@@ -92,13 +137,14 @@ func apply_quality_preset(preset: String) -> void:
 				sun_light.shadow_enabled = true
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 				sun_light.directional_shadow_max_distance = 250.0
+				sun_light.shadow_normal_bias = 0.6
 			if env:
-				env.ssao_enabled = true
+				env.ssao_enabled = use_ss
 				env.ssao_radius = 1.6
-				env.ssil_enabled = true
+				env.ssil_enabled = use_ss
 				env.glow_enabled = true
-				env.glow_intensity = 0.42
-				env.fog_density = 0.00082
+				env.glow_intensity = 0.35
+				env.fog_density = 0.00095
 			if rain_particles:
 				rain_particles.amount = 1400
 			foliage_mult = 1.0
@@ -122,8 +168,10 @@ func _setup_environment() -> void:
 
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.22, 0.48, 0.80)
-	sky_mat.sky_horizon_color = Color(0.68, 0.80, 0.88)
+	sky_mat.sky_top_color = Color(0.16, 0.42, 0.78)
+	sky_mat.sky_horizon_color = Color(0.62, 0.78, 0.88)
+	sky_mat.sun_angle_max = 25.0
+	sky_mat.sun_curve = 0.08
 	sky_mat.ground_bottom_color = Color(0.14, 0.18, 0.14)
 	sky_mat.ground_horizon_color = Color(0.55, 0.65, 0.70)
 	sky.sky_material = sky_mat
@@ -132,15 +180,17 @@ func _setup_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.02
+	env.tonemap_exposure = 1.07
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.72
-	env.ssao_enabled = true
+	env.ssao_enabled = false
 	env.ssao_radius = 1.6
-	env.ssil_enabled = true
+	env.ssil_enabled = false
 	env.glow_enabled = true
-	env.glow_intensity = 0.42
+	env.glow_intensity = 0.3
 	env.fog_enabled = true
+	env.fog_sky_affect = 0.45
+	env.fog_sun_scatter = 0.12
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_density = 0.00082
 	env.fog_sky_affect = 0.22
@@ -148,7 +198,7 @@ func _setup_environment() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
 	env.adjustment_contrast = 1.05
-	env.adjustment_saturation = 1.13
+	env.adjustment_saturation = 1.18
 
 	world_env = WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"

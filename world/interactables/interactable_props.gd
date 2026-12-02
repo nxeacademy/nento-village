@@ -3,7 +3,7 @@ extends Node3D
 
 const MeshFactory := preload("res://core/mesh_factory.gd")
 
-enum Kind { HARVEST_TOOL, HARVEST_PICKUP, LOOT_CONTAINER, CAMPFIRE, SLEEP_SPOT, FARM_PLOT }
+enum Kind { HARVEST_TOOL, HARVEST_PICKUP, LOOT_CONTAINER, CAMPFIRE, SLEEP_SPOT, FARM_PLOT, BENCH }
 
 @export var kind: int = Kind.HARVEST_PICKUP
 @export var display_name: String = "Resource"
@@ -29,6 +29,10 @@ var _visual_root: Node3D
 var _collider: CollisionShape3D
 
 
+func _ready() -> void:
+	add_to_group("interactables")
+
+
 func setup_harvest(p_name: String, item_id: String, amount: int, tool_required: bool, visual: Node3D, col_shape: CollisionShape3D, p_hp: float = 50.0) -> void:
 	kind = Kind.HARVEST_TOOL if tool_required else Kind.HARVEST_PICKUP
 	display_name = p_name
@@ -52,6 +56,14 @@ func setup_campfire(lit: bool = true) -> void:
 	display_name = "Campfire Hearth"
 	campfire_lit = lit
 	_build_campfire_visuals()
+
+
+var bench_facing: float = 0.0
+
+func setup_bench(facing_yaw: float = 0.0) -> void:
+	kind = Kind.BENCH
+	display_name = "Village Bench"
+	bench_facing = facing_yaw
 
 
 func setup_farm_plot() -> void:
@@ -232,6 +244,14 @@ func get_prompt(player: Node) -> String:
 			return "[E] Open Cooking / Boil Water ([Tab])" if campfire_lit else "[E] Light Campfire (1 Firewood)"
 		Kind.SLEEP_SPOT:
 			return "[E] Sleep in %s (+6h Rest)" % display_name
+		Kind.BENCH:
+			if player.get("sitting_bench") == self:
+				return "[E] Stand Up"
+			return "[E] Sit on Bench"
+		Kind.BENCH:
+			if player.get("sitting_bench") == self:
+				return "[E] Stand Up"
+			return "[E] Sit on Bench"
 		Kind.FARM_PLOT:
 			match farm_state:
 				0:
@@ -255,6 +275,10 @@ func interact(player: Node) -> void:
 	if depleted:
 		return
 	match kind:
+		Kind.BENCH:
+			if player.has_method("toggle_bench_sit"):
+				player.toggle_bench_sit(self)
+			return
 		Kind.HARVEST_PICKUP:
 			_grant_harvest(player, yield_item, yield_amount)
 			AudioManager.play_sfx("footstep_grass", global_position, -6.0)

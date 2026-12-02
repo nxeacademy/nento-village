@@ -5,8 +5,12 @@ const CombinedWorld := preload("res://world/combined_world.gd")
 const SurvivalHUD := preload("res://ui/hud/survival_hud.gd")
 const GameMenus := preload("res://ui/menus/game_menus.gd")
 const TouchControls := preload("res://ui/touch/touch_controls.gd")
+const Lobby := preload("res://ui/lobby/lobby.gd")
+const SettingsPanel := preload("res://ui/settings/settings_panel.gd")
 const MeshFactory := preload("res://core/mesh_factory.gd")
 
+var lobby: CanvasLayer
+var settings_panel: CanvasLayer
 var world: CombinedWorld
 var hud: SurvivalHUD
 var menus: GameMenus
@@ -32,10 +36,31 @@ var _cap_aerials := [
 ]
 
 
+## When true, an external loader (the loading screen) drives the build via
+## build_world_async(); when false (direct scene run / validation), _ready
+## starts the build itself.
+var external_build_control := false
+var world_ready := false
+
+
 func _ready() -> void:
+	menu_cam = Camera3D.new()
+	menu_cam.far = 950.0
+	menu_cam.current = true
+	add_child(menu_cam)
+	EventBus.game_started.connect(_on_game_started)
+	if not external_build_control:
+		build_world_async(Callable())
+
+
+## Builds the world in yielded steps, reporting progress 0..1, then adds
+## HUD/menus/touch. Never blocks a single frame with the whole world build
+## (that synchronous block was the phone black-screen / "does not load" bug).
+func build_world_async(progress: Callable) -> void:
 	world = CombinedWorld.new()
 	world.name = "CombinedWorld"
 	add_child(world)
+	await world.build_world_async(progress)
 
 	hud = SurvivalHUD.new()
 	hud.name = "SurvivalHUD"
@@ -44,18 +69,25 @@ func _ready() -> void:
 	menus = GameMenus.new()
 	menus.name = "GameMenus"
 	add_child(menus)
+	# Lobby (v1.0.1) replaces the old title panel as the main-menu hub.
+	if menus.get("_title_panel") != null:
+		(menus.get("_title_panel") as Control).visible = false
+	settings_panel = SettingsPanel.new()
+	settings_panel.name = "SettingsPanel"
+	add_child(settings_panel)
+	lobby = Lobby.new()
+	lobby.name = "Lobby"
+	lobby.set("settings_panel", settings_panel)
+	add_child(lobby)
+	EventBus.settings_requested.connect(func():
+		if settings_panel and settings_panel.has_method("open_panel"):
+			settings_panel.open_panel())
 
 	if TouchControls.should_enable():
 		var touch := TouchControls.new()
 		touch.name = "TouchControls"
 		add_child(touch)
-
-	menu_cam = Camera3D.new()
-	menu_cam.far = 950.0
-	menu_cam.current = true
-	add_child(menu_cam)
-
-	EventBus.game_started.connect(_on_game_started)
+	world_ready = true
 
 
 func _process(delta: float) -> void:

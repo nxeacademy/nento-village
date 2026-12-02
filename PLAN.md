@@ -151,3 +151,24 @@ netcode ships.
 - **Scope to build then:** player replication (blocky rigs already share
   one API), shared building placement, host-authoritative survival state
   (time/weather, NPCs, wildlife, farming growth), chat, join by IP/code.
+
+---
+
+## v1.0.1 (2026-12-02) — shipped changes
+Phone-load fix (async world build + boot splash + loading screen), locked
+shield-emblem logo, E-interact fix (ray exception + proximity fallback),
+cycle seat fix, collision pass (forest/benches), bench sitting, textured
+map (grass/dirt/asphalt/plaster/brick/wood/stone/leaf), optimized shaders
+(terrain/water/wind_foliage), tree rebuild (bark/branches/layered canopy),
+lobby + settings (both platforms, 8-day multiplayer countdown), NPC Bangla
+voice greetings, market food (burger etc.) + stall keepers, rain fixes
+(bounded spells + indoor shelter), zombies + iron sword, +6 houses
+(16 total), dogs/cats added to ambient animals, ~19 NPCs.
+
+## v1.0.2 — tracked next items
+- More NPC role-specific Bangla voice lines (fisherman/elder/weaver/etc.)
+  and animal ambient sounds (dog bark, cat meow, cow moo).
+- Farm crop growth persistence across save/load (known v1.0 limitation).
+- Deeper tree variety pass (banana/jackfruit shapes) + LOD check on device.
+- Real-device FPS profiling on a mid-range phone; tune Auto preset.
+- v1.1 multiplayer per plan above (private hosted, max 20).

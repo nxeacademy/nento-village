@@ -1655,6 +1655,12 @@ func _build_pause_menu() -> void:
 	resume.pressed.connect(func(): _toggle_pause(false))
 	vb.add_child(resume)
 
+	var settings_btn := UiKit.button("SETTINGS  ⚙", 38, Color(0.40, 0.52, 0.60))
+	settings_btn.pressed.connect(func():
+		AudioManager.play_ui("ui_click")
+		EventBus.settings_requested.emit())
+	vb.add_child(settings_btn)
+
 	var journal := UiKit.button("OPEN JOURNAL  [J]", 38, Color(0.60, 0.70, 0.58))
 	journal.pressed.connect(func(): _resume_then(func(): _toggle_journal(true)))
 	vb.add_child(journal)

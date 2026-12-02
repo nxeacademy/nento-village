@@ -487,10 +487,54 @@ func set_equipped_tool(item_id: String) -> void:
 			_attach_axe(item_id == "iron_axe")
 		"bamboo_spear":
 			_attach_spear()
+		"iron_sword":
+			_attach_sword()
 		"fishing_rod":
 			_attach_rod()
 		"torch":
 			_attach_torch()
+
+
+func _attach_sword() -> void:
+	var root := Node3D.new()
+	var steel := MeshFactory.make_mat(Color(0.78, 0.82, 0.88), 0.32, 0.65) if false else null
+	var blade := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.055, 0.78, 0.012)
+	blade.mesh = bm
+	blade.position = Vector3(0.0, 0.0, -0.52)
+	blade.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.78, 0.82, 0.88)
+	bmat.metallic = 0.65
+	bmat.roughness = 0.32
+	blade.material_override = bmat
+	root.add_child(blade)
+	var guard := MeshInstance3D.new()
+	var gm := BoxMesh.new()
+	gm.size = Vector3(0.20, 0.035, 0.05)
+	guard.mesh = gm
+	guard.position = Vector3(0.0, 0.0, -0.14)
+	var gmat := StandardMaterial3D.new()
+	gmat.albedo_color = Color(0.72, 0.55, 0.22)
+	gmat.metallic = 0.5
+	gmat.roughness = 0.4
+	guard.material_override = gmat
+	root.add_child(guard)
+	var grip := MeshInstance3D.new()
+	var hm := CylinderMesh.new()
+	hm.top_radius = 0.018
+	hm.bottom_radius = 0.020
+	hm.height = 0.20
+	grip.mesh = hm
+	grip.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	grip.position = Vector3(0.0, 0.0, -0.03)
+	var hmat := StandardMaterial3D.new()
+	hmat.albedo_color = Color(0.36, 0.24, 0.14)
+	hmat.roughness = 0.85
+	grip.material_override = hmat
+	root.add_child(grip)
+	held_socket.add_child(root)
 
 
 func _attach_axe(is_iron: bool) -> void:
@@ -704,6 +748,24 @@ func update_animation(delta: float, horiz_speed: float, max_speed: float, on_flo
 		right_shoulder.rotation.x = lerpf(right_shoulder.rotation.x, stride * arm_amp + idle_arm + base_hold, delta * 12.0)
 		right_shoulder.rotation.z = lerpf(right_shoulder.rotation.z, 0.075, delta * 8.0)
 		right_elbow.rotation.x = lerpf(right_elbow.rotation.x, 0.14 + amp * 0.35 + base_hold, delta * 12.0)
+
+
+func update_sitting_animation(delta: float) -> void:
+	if hips == null or spine == null or head_pivot == null:
+		return
+	_idle_time += delta
+	hips.position.y = lerpf(hips.position.y, 0.56, delta * 12.0)
+	spine.rotation.x = lerpf(spine.rotation.x, -0.06, delta * 10.0)
+	chest.rotation.x = lerpf(chest.rotation.x, 0.0, delta * 10.0)
+	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, 0.05, delta * 10.0)
+	left_hip.rotation.x = lerpf(left_hip.rotation.x, 1.30, delta * 12.0)
+	right_hip.rotation.x = lerpf(right_hip.rotation.x, 1.30, delta * 12.0)
+	left_knee.rotation.x = lerpf(left_knee.rotation.x, -1.25, delta * 12.0)
+	right_knee.rotation.x = lerpf(right_knee.rotation.x, -1.25, delta * 12.0)
+	left_shoulder.rotation.x = lerpf(left_shoulder.rotation.x, 0.30, delta * 10.0)
+	right_shoulder.rotation.x = lerpf(right_shoulder.rotation.x, 0.30, delta * 10.0)
+	left_elbow.rotation.x = lerpf(left_elbow.rotation.x, 0.35, delta * 10.0)
+	right_elbow.rotation.x = lerpf(right_elbow.rotation.x, 0.35, delta * 10.0)
 
 
 func update_cycling_animation(delta: float, pedal_phase: float, steer_angle: float, speed_ratio: float, look_pitch: float = 0.0) -> void:

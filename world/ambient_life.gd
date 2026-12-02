@@ -96,6 +96,8 @@ func _build_model() -> void:
 			_build_goat()
 		"cat":
 			_build_cat()
+		"dog":
+			_build_dog()
 		"cow":
 			_build_cow()
 		_:
@@ -273,6 +275,37 @@ func _build_cow() -> void:
 	_speed = _rng.randf_range(0.14, 0.25)
 
 
+
+func _build_dog() -> void:
+	var body_cols := [
+		Color(0.55, 0.38, 0.22), Color(0.30, 0.26, 0.24), Color(0.72, 0.60, 0.42),
+	]
+	var body_col: Color = body_cols[_rng.randi_range(0, body_cols.size() - 1)]
+	_body = _sphere(_model, 0.21, 0.38, Vector3(0.0, 0.34, 0.02), body_col, Vector3(0.95, 0.9, 1.5))
+	for sx in [-0.12, 0.12]:
+		_sphere(_model, 0.07, 0.13, Vector3(sx, 0.14, -0.16), body_col.darkened(0.05), Vector3(0.8, 1.6, 0.8))
+		_sphere(_model, 0.085, 0.16, Vector3(sx, 0.20, 0.20), body_col.darkened(0.03), Vector3(0.7, 1.2, 1.3))
+	_head = Node3D.new()
+	_head.position = Vector3(0.0, 0.50, -0.24)
+	_model.add_child(_head)
+	_sphere(_head, 0.13, 0.25, Vector3(0.0, 0.02, -0.02), body_col)
+	_box(_head, Vector3(0.11, 0.08, 0.16), Vector3(0.0, -0.03, -0.14), body_col.lightened(0.06))
+	_box(_head, Vector3(0.045, 0.03, 0.03), Vector3(0.0, -0.015, -0.225), Color(0.10, 0.09, 0.09))
+	for ex in [-0.10, 0.10]:
+		_box(_head, Vector3(0.05, 0.14, 0.03), Vector3(ex, -0.03, 0.02), body_col.darkened(0.18))
+	_tail = Node3D.new()
+	_tail.position = Vector3(0.0, 0.44, 0.30)
+	_model.add_child(_tail)
+	var tail := MeshInstance3D.new()
+	var tail_mesh := CylinderMesh.new()
+	tail_mesh.top_radius = 0.018
+	tail_mesh.bottom_radius = 0.028
+	tail_mesh.height = 0.30
+	tail.mesh = tail_mesh
+	tail.rotation_degrees = Vector3(55.0, 0.0, 0.0)
+	tail.material_override = _mat(body_col.darkened(0.05))
+	_tail.add_child(tail)
+
 func _build_cat() -> void:
 	var body_cols := [
 		Color(0.78, 0.48, 0.22), Color(0.42, 0.40, 0.38), Color(0.88, 0.82, 0.72),
@@ -316,6 +349,8 @@ func _process(delta: float) -> void:
 	match kind:
 		"cat":
 			_animate_cat(delta)
+		"dog":
+			_animate_cat(delta) # dogs share the wander/idle routine
 		"goat":
 			_animate_goat(delta)
 		"cow":
