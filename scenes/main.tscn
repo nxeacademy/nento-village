@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://d1uuuan0kkhef"]
+
+[ext_resource type="Script" uid="uid://mdig4h6puj78" path="res://scenes/main.gd" id="1_main"]
+
+[node name="Main" type="Node" unique_id=1586682782]
+script = ExtResource("1_main")
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1565572274]

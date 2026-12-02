@@ -1,0 +1,64 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="NentoVillage"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7", "Mobile")
+config/icon="res://icon.svg"
+
+[autoload]
+
+EventBus="*res://core/event_bus.gd"
+ItemDatabase="*res://systems/items/item_database.gd"
+TimeWeather="*res://core/time_weather.gd"
+AudioManager="*res://core/audio_manager.gd"
+GameManager="*res://core/game_manager.gd"
+Cartography="*res://core/cartography.gd"
+SaveManager="*res://core/save_manager.gd"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation="landscape"
+
+[gui]
+
+common/auto_focus_strategy=1
+
+[input_devices]
+
+joypads/ignore_joypad_on_unfocused_application=true
+
+[physics]
+
+3d/physics_engine="GodotPhysics"
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+lights_and_shadows/multi_bounce_occlusion/enabled=false
+
+[shader_globals]
+
+wind_strength={
+"type": "float",
+"value": 0.25
+}
+rain_wetness={
+"type": "float",
+"value": 0.0
+}

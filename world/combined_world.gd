@@ -1,0 +1,302 @@
+extends Node3D
+## Master combined 3D open world hosting terrain, water, atmosphere, landmarks, player & placed buildings.
+
+const MeshFactory := preload("res://core/mesh_factory.gd")
+const WorldTerrainData := preload("res://world/terrain/world_terrain_data.gd")
+const WorldBuilder := preload("res://world/world_builder.gd")
+const PlayerController := preload("res://entities/player/player_controller.gd")
+const WorldInteractable := preload("res://world/interactables/interactable_props.gd")
+
+var terrain_data: WorldTerrainData
+var player: PlayerController
+var sun_light: DirectionalLight3D
+var world_env: WorldEnvironment
+var rain_particles: GPUParticles3D
+var placed_buildings_root: Node3D
+var placed_records: Array[Dictionary] = []
+
+var _water_ray_helper: RayCast3D
+
+
+func _ready() -> void:
+	GameManager.world_root = self
+	terrain_data = WorldTerrainData.new()
+
+	_setup_environment()
+	_setup_rain_particles()
+
+	var terrain_shader := load("res://shaders/terrain.gdshader") as Shader
+	var water_shader := load("res://shaders/water.gdshader") as Shader
+	var wind_shader := load("res://shaders/wind_foliage.gdshader") as Shader
+
+	var terrain_mat := ShaderMaterial.new()
+	terrain_mat.shader = terrain_shader
+
+	WorldBuilder.build_terrain_chunks(self, terrain_data, terrain_mat)
+	WorldBuilder.build_water_plane(self, water_shader)
+	WorldBuilder.build_all_landmarks(self, terrain_data, wind_shader)
+
+	placed_buildings_root = Node3D.new()
+	placed_buildings_root.name = "PlayerBuildings"
+	add_child(placed_buildings_root)
+
+	# Spawn Imon Khan at south entrance road looking north toward Our Village & Mosque
+	player = PlayerController.new()
+	var spawn_y := terrain_data.get_height(0.0, 440.0)
+	player.position = Vector3(0.0, spawn_y + 0.25, 440.0)
+	player.set_world_reference(self)
+	add_child(player)
+
+	TimeWeather.register_scene_nodes(sun_light, world_env, rain_particles, player)
+	AudioManager.register_world_audio(player, terrain_data.get_river_audio_samples())
+	apply_quality_preset(GameManager.graphics_preset)
+
+
+func apply_quality_preset(preset: String) -> void:
+	var env := world_env.environment if world_env else null
+	var foliage_mult := 0.8
+	match preset:
+		"Low":
+			RenderingServer.directional_shadow_atlas_set_size(1024, false)
+			if sun_light:
+				sun_light.shadow_enabled = true
+				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+				sun_light.directional_shadow_max_distance = 65.0
+			if env:
+				env.ssao_enabled = false
+				env.ssil_enabled = false
+				env.glow_enabled = false
+				env.fog_density = 0.0016
+			if rain_particles:
+				rain_particles.amount = 420
+			foliage_mult = 0.52
+		"Medium":
+			RenderingServer.directional_shadow_atlas_set_size(2048, true)
+			if sun_light:
+				sun_light.shadow_enabled = true
+				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				sun_light.directional_shadow_max_distance = 145.0
+			if env:
+				env.ssao_enabled = true
+				env.ssao_radius = 1.3
+				env.ssil_enabled = false
+				env.glow_enabled = true
+				env.glow_intensity = 0.36
+				env.fog_density = 0.00105
+			if rain_particles:
+				rain_particles.amount = 850
+			foliage_mult = 0.80
+		_: # High
+			RenderingServer.directional_shadow_atlas_set_size(4096, true)
+			if sun_light:
+				sun_light.shadow_enabled = true
+				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				sun_light.directional_shadow_max_distance = 250.0
+			if env:
+				env.ssao_enabled = true
+				env.ssao_radius = 1.6
+				env.ssil_enabled = true
+				env.glow_enabled = true
+				env.glow_intensity = 0.42
+				env.fog_density = 0.00082
+			if rain_particles:
+				rain_particles.amount = 1400
+			foliage_mult = 1.0
+
+	for node in get_tree().get_nodes_in_group("foliage_lod"):
+		if node is GeometryInstance3D:
+			node.visibility_range_end = 560.0 * foliage_mult
+			node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	for light_node in get_tree().get_nodes_in_group("interior_lights"):
+		if light_node is OmniLight3D:
+			light_node.visible = (preset != "Low") or (player and light_node.global_position.distance_to(player.global_position) < 28.0)
+
+
+func _setup_environment() -> void:
+	sun_light = DirectionalLight3D.new()
+	sun_light.name = "SunLight"
+	sun_light.shadow_enabled = true
+	sun_light.directional_shadow_max_distance = 260.0
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	add_child(sun_light)
+
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.22, 0.48, 0.80)
+	sky_mat.sky_horizon_color = Color(0.68, 0.80, 0.88)
+	sky_mat.ground_bottom_color = Color(0.14, 0.18, 0.14)
+	sky_mat.ground_horizon_color = Color(0.55, 0.65, 0.70)
+	sky.sky_material = sky_mat
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.02
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.72
+	env.ssao_enabled = true
+	env.ssao_radius = 1.6
+	env.ssil_enabled = true
+	env.glow_enabled = true
+	env.glow_intensity = 0.42
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_density = 0.00082
+	env.fog_sky_affect = 0.22
+	env.fog_light_color = Color(0.72, 0.79, 0.82)
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.0
+	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.13
+
+	world_env = WorldEnvironment.new()
+	world_env.name = "WorldEnvironment"
+	world_env.environment = env
+	add_child(world_env)
+
+
+func _setup_rain_particles() -> void:
+	rain_particles = GPUParticles3D.new()
+	rain_particles.name = "MonsoonRain"
+	rain_particles.amount = 1400
+	rain_particles.lifetime = 0.85
+	rain_particles.emitting = false
+	rain_particles.visibility_aabb = AABB(Vector3(-24, -20, -24), Vector3(48, 30, 48))
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(18.0, 1.0, 18.0)
+	pmat.direction = Vector3(0.15, -1.0, 0.08)
+	pmat.spread = 4.0
+	pmat.initial_velocity_min = 24.0
+	pmat.initial_velocity_max = 32.0
+	pmat.gravity = Vector3(0.0, -9.8, 0.0)
+	rain_particles.process_material = pmat
+
+	var streak := BoxMesh.new()
+	streak.size = Vector3(0.025, 0.75, 0.025)
+	var smat := StandardMaterial3D.new()
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.albedo_color = Color(0.75, 0.85, 0.95, 0.38)
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	streak.material = smat
+	rain_particles.draw_pass_1 = streak
+	add_child(rain_particles)
+
+
+func get_terrain_height(x: float, z: float) -> float:
+	return terrain_data.get_height(x, z)
+
+
+func get_water_height_at(x: float, z: float) -> float:
+	if terrain_data.is_water_at(x, z):
+		return WorldTerrainData.WATER_LEVEL
+	return -100.0
+
+
+func get_surface_type_at(x: float, z: float) -> String:
+	return terrain_data.get_surface_type_at(x, z)
+
+
+func get_region_at(x: float, z: float) -> Dictionary:
+	return terrain_data.get_region_at(x, z)
+
+
+func is_looking_at_water(cam_pos: Vector3, cam_dir: Vector3, max_dist: float) -> Variant:
+	if absf(cam_dir.y) < 0.01:
+		return null
+	var t := (WorldTerrainData.WATER_LEVEL - cam_pos.y) / cam_dir.y
+	if t <= 0.2 or t > max_dist:
+		return null
+	var hit := cam_pos + cam_dir * t
+	if terrain_data.is_water_at(hit.x, hit.z):
+		return hit
+	return null
+
+
+func spawn_player_building(build_id: String, pos: Vector3, rot_y: float) -> void:
+	placed_records.append({
+		"id": build_id,
+		"pos": [pos.x, pos.y, pos.z],
+		"rot_y": rot_y,
+	})
+	_instantiate_building_visual(build_id, pos, rot_y)
+
+
+func _instantiate_building_visual(build_id: String, pos: Vector3, rot_y: float) -> void:
+	if build_id == "campfire":
+		var cf := WorldInteractable.new()
+		cf.position = pos
+		cf.rotation.y = rot_y
+		cf.setup_campfire(true)
+		placed_buildings_root.add_child(cf)
+		return
+
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = rot_y
+	placed_buildings_root.add_child(root)
+
+	var mat_bamboo := MeshFactory.make_mat(Color(0.52, 0.64, 0.32), 0.78, 0.0, "wood")
+	var mat_wood := MeshFactory.make_mat(Color(0.46, 0.32, 0.19), 0.84, 0.0, "wood")
+	var mat_cloth := MeshFactory.make_mat(Color(0.82, 0.78, 0.68), 0.85, 0.0, "cloth", true)
+
+	match build_id:
+		"storage_chest":
+			var crate := WorldInteractable.new()
+			crate.position = Vector3(0.0, 0.4, 0.0)
+			var vis := WorldBuilder._add_box_part(crate, Vector3.ZERO, Vector3(1.2, 0.8, 0.8), mat_wood)
+			crate.setup_container("Player Storage Chest", [{"id": "firewood", "count": 2}], vis)
+			root.add_child(crate)
+		"rain_catcher":
+			WorldBuilder._add_box_part(root, Vector3(0.0, 0.45, 0.0), Vector3(1.1, 0.9, 1.1), mat_wood)
+			WorldBuilder._add_box_part(root, Vector3(0.0, 1.35, 0.0), Vector3(1.4, 0.08, 1.4), mat_cloth, false, Vector3(12.0, 0.0, 0.0))
+			var catch := WorldInteractable.new()
+			catch.position = Vector3(0.0, 0.95, 0.0)
+			var w_vis := WorldBuilder._add_box_part(catch, Vector3.ZERO, Vector3(0.7, 0.12, 0.7), MeshFactory.make_mat(Color(0.28, 0.65, 0.85), 0.15), false)
+			var area := Area3D.new()
+			var cs := CollisionShape3D.new()
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(1.1, 1.1, 1.1)
+			cs.shape = bs
+			area.add_child(cs)
+			catch.add_child(area)
+			catch.setup_harvest("Clean Rain Catcher", "boiled_water", 1, false, w_vis, cs, 10.0)
+			root.add_child(catch)
+		"bamboo_wall":
+			WorldBuilder._add_box_part(root, Vector3(0.0, 1.2, 0.0), Vector3(3.2, 2.4, 0.35), mat_bamboo)
+		"timber_shelter":
+			WorldBuilder._add_box_part(root, Vector3(0.0, 1.25, -1.4), Vector3(3.4, 2.5, 0.25), mat_bamboo)
+			WorldBuilder._add_box_part(root, Vector3(-1.6, 1.25, 0.0), Vector3(0.25, 2.5, 2.8), mat_bamboo)
+			WorldBuilder._add_box_part(root, Vector3(1.6, 1.25, 0.0), Vector3(0.25, 2.5, 2.8), mat_bamboo)
+			WorldBuilder._add_box_part(root, Vector3(0.0, 2.6, 0.0), Vector3(3.8, 0.16, 3.4), mat_wood, true, Vector3(12.0, 0.0, 0.0))
+			var bed := WorldInteractable.new()
+			bed.position = Vector3(0.0, 0.15, 0.0)
+			bed.setup_sleep_spot("Shelter Bedroll")
+			root.add_child(bed)
+			var sb := StaticBody3D.new()
+			var cs := CollisionShape3D.new()
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(1.2, 0.3, 2.0)
+			cs.shape = bs
+			sb.add_child(cs)
+			bed.add_child(sb)
+			WorldBuilder._add_box_part(bed, Vector3.ZERO, Vector3(1.2, 0.22, 2.0), mat_cloth, false)
+
+
+func export_placed_buildings() -> Array:
+	return placed_records.duplicate(true)
+
+
+func import_placed_buildings(list: Array) -> void:
+	for c in placed_buildings_root.get_children():
+		c.queue_free()
+	placed_records.clear()
+	for rec in list:
+		if rec is Dictionary:
+			var p = rec.get("pos", [0.0, 5.0, 400.0])
+			var pos := Vector3(float(p[0]), float(p[1]), float(p[2]))
+			var ry := float(rec.get("rot_y", 0.0))
+			var bid := str(rec.get("id", "campfire"))
+			spawn_player_building(bid, pos, ry)

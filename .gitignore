@@ -1,0 +1,9 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Nento Village release artifacts & secrets (binaries ship via GitHub Releases)
+build/
+keystore/
+KEYSTORE.txt
+*.idsig
